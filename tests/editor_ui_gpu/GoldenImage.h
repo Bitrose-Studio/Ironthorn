@@ -154,12 +154,22 @@ inline void checkGolden(const Image& actual, std::string_view name) {
         MESSAGE("wrote " << golden);
         return;
     }
+    // Each failure returns: without exceptions a failed REQUIRE doesn't stop the test.
     const Expected<std::string> bytes = fs::readFile(golden, std::size_t{64} << 20);
-    REQUIRE_MESSAGE(bytes.hasValue(), ("no golden image " + golden + "; run with ITH_UPDATE_GOLDEN=1"));
+    if (!bytes) {
+        FAIL_CHECK("no golden image " << golden << "; run with ITH_UPDATE_GOLDEN=1");
+        return;
+    }
     const std::optional<Image> expected = fromPpm(*bytes);
-    REQUIRE_MESSAGE(expected.has_value(), (golden + " is not a binary PPM (is Git LFS installed?)"));
-    REQUIRE(expected->width == actual.width);
-    REQUIRE(expected->height == actual.height);
+    if (!expected.has_value()) {
+        FAIL_CHECK(golden << " is not a binary PPM (is Git LFS installed?)");
+        return;
+    }
+    if (expected->width != actual.width || expected->height != actual.height) {
+        FAIL_CHECK(golden << " is " << expected->width << " x " << expected->height << ", the image " << actual.width
+                          << " x " << actual.height);
+        return;
+    }
     std::size_t differing = 0;
     for (std::size_t pixel = 0; pixel < std::size_t{actual.width} * actual.height; ++pixel) {
         for (std::size_t channel = 0; channel < 3; ++channel) {
