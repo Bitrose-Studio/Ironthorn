@@ -108,8 +108,17 @@
 // is held (ViewportGizmo::rotation) only the dragged ring is drawn, in gizmoHovered, over its swept
 // arc filled from the pivot in gizmoHovered at kGizmoFaintOpacity, and the signed angle in degrees
 // with one decimal ("+37.5°") sits on a backdrop below and right of the pointer, also once the
-// pointer has left the image during the drag, kept inside the image. The Scale tool's gizmo isn't
-// drawn yet. drawnGizmo() reports what was drawn.
+// pointer has left the image during the drag, kept inside the image.
+//
+// The scale gizmo (ADR-0055 rules 10 and 16), in the Scale tool, the same way, always along the
+// primary's own axes: three axis lines as long as the arrows in the axis colours, each ending in a
+// filled square (its cube, kGizmoCubeHalfSize points half side), translate's three plane squares,
+// fading and vanishing as translate's handles do, and over them a filled centre square
+// (kGizmoCenterHalfSize points half side) at the pivot in the theme's text colour, which never fades.
+// The held or hovered handle (hitGizmoScale: an axis with its cube, a plane or the centre square) is
+// drawn in gizmoHovered. While a scale drag is held (ViewportGizmo::scaling) every handle stays,
+// unchanged in size, and the factor with two decimals ("×1.25") sits next to the pointer as the
+// rotate angle does. drawnGizmo() reports what was drawn.
 //
 // The toolbar runs commands; nothing in it changes state directly: the transform tool
 // (ith.viewport.translate_tool, rotate_tool, scale_tool), the current tool's snapping and its step
@@ -190,28 +199,33 @@ struct ViewportToolbar {
     std::string_view spaceTooltip;
 };
 
-// What draw() drew of an instance's gizmo over its image (ADR-0042 rule 24; ADR-0055 rules 4 and 9).
+// What draw() drew of an instance's gizmo over its image (ADR-0042 rule 24; ADR-0055 rules 4, 9, 10
+// and 16).
 struct ViewportGizmoDrawn {
-    // Whose handles: Translate (arrows and planes) or Rotate (rings).
+    // Whose handles: Translate (arrows and planes), Rotate (rings) or Scale (axes with cubes, planes
+    // and the centre square).
     ViewportTool tool = ViewportTool::Translate;
     // The handle drawn in the theme's gizmoHovered: the one a drag holds, or else the one under the
     // pointer; None for none.
     GizmoHandle highlighted = GizmoHandle::None;
     // How many rotate rings were drawn: 3, or 1 (the dragged ring) while a rotate drag is held; 0 for
-    // Translate.
+    // Translate and Scale.
     std::size_t rings = 0;
+    // How many scale axes, each ending in its cube, were drawn: 3, less those hidden end-on; 0 for
+    // Translate and Rotate. The centre square is always drawn with them.
+    std::size_t cubes = 0;
     // How many points the filled swept arc of a held rotate drag had (GizmoRingSweep::count): 0
     // without one, when the angle is a whole number of turns, or when it can't be drawn (a point
     // behind the near plane).
     std::size_t sweepPoints = 0;
-    // The angle drawn next to the pointer while a rotate drag is held, in signed degrees with one
-    // decimal ("+37.5°"); empty otherwise.
-    std::string angleLabel;
-    // The angle's backdrop while a rotate drag is held, its top-left and bottom-right corners in image
-    // pixels: below and right of the pointer, also when the pointer has left the image, but kept
-    // inside the image. Zero otherwise.
-    Vec2 angleMin{0.0f};
-    Vec2 angleMax{0.0f};
+    // The text drawn next to the pointer while a drag is held: a rotate drag's angle in signed degrees
+    // with one decimal ("+37.5°"), a scale drag's factor with two ("×1.25"); empty otherwise.
+    std::string label;
+    // The text's backdrop while a rotate or scale drag is held, its top-left and bottom-right corners
+    // in image pixels: below and right of the pointer, also when the pointer has left the image, but
+    // kept inside the image. Zero otherwise.
+    Vec2 labelMin{0.0f};
+    Vec2 labelMax{0.0f};
 };
 
 // The compiled stages of viewportShapesShaderSource() and viewportGridShaderSource()

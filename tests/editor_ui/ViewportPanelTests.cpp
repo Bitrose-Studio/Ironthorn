@@ -8,13 +8,15 @@
 // target and click picking (ADR-0042 rules 21 and 22): a click is copied in the next frame and
 // applied kFramesInFlight frames later, a newer click replaces one being read, and hidden viewports
 // and invalidate() treat picks as documented; and the translate gizmo (ADR-0042 rules 24 to 26):
-// drawn with the translate tool, a selection and outside game view, not with the scale tool, the
-// hovered and the dragged handle highlighted, with no scene render for itself, and a drag through the
-// UI as one undo entry; and the toolbar's per-tool snapping, presets and space button (ADR-0055
-// rules 13 and 19); and the rotate gizmo (ADR-0055 rules 4 and 9): three rings with the hovered one
-// highlighted, and during a drag only the dragged ring, its swept arc and the signed angle (kept
-// inside the image when the pointer leaves it), gone again after the release or Esc, also for the yaw
-// ring seen edge-on.
+// drawn with the translate tool, a selection and outside game view, the hovered and the dragged handle
+// highlighted, with no scene render for itself, and a drag through the UI as one undo entry; and the
+// toolbar's per-tool snapping, presets and space button (ADR-0055 rules 13 and 19); and the rotate
+// gizmo (ADR-0055 rules 4 and 9): three rings with the hovered one highlighted, and during a drag only
+// the dragged ring, its swept arc and the signed angle (kept inside the image when the pointer leaves
+// it), gone again after the release or Esc, also for the yaw ring seen edge-on; and the scale gizmo
+// (ADR-0055 rules 10 and 16): its axes, planes and centre with the hovered one highlighted, and during
+// a drag the dragged one highlighted and the factor (kept inside the image likewise), gone again after
+// the release or Esc.
 
 #include "ith/editor_ui/ViewportPanel.h"
 
@@ -53,6 +55,7 @@
 #include <doctest/doctest.h>
 #include <imgui.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -1066,16 +1069,14 @@ TEST_SUITE("editor_ui.viewport") {
         // The gizmo is UI: drawing and highlighting it re-render nothing.
         CHECK_FALSE(fixture.scenePassesInLastFrame());
 
-        SUBCASE("translate draws no rings; the scale tool draws no gizmo yet") {
+        SUBCASE("translate draws no rings, no cubes and no text") {
             const std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
             REQUIRE(drawn.has_value());
             CHECK(drawn->tool == ViewportTool::Translate);
             CHECK(drawn->rings == 0);
+            CHECK(drawn->cubes == 0);
             CHECK(drawn->sweepPoints == 0);
-            CHECK(drawn->angleLabel.empty());
-            REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
-            fixture.frame();
-            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+            CHECK(drawn->label.empty());
         }
         SUBCASE("not in game view") {
             REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
@@ -1210,7 +1211,7 @@ TEST_SUITE("editor_ui.viewport") {
         CHECK(drawn->rings == 3);
         CHECK(drawn->highlighted == GizmoHandle::None); // nothing under the pointer
         CHECK(drawn->sweepPoints == 0);                 // the feedback only during a drag
-        CHECK(drawn->angleLabel.empty());
+        CHECK(drawn->label.empty());
 
         const std::optional<ViewportGizmo> gizmo =
             viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
@@ -1230,7 +1231,7 @@ TEST_SUITE("editor_ui.viewport") {
         REQUIRE(drawn.has_value());
         CHECK(drawn->highlighted == expected);
         CHECK(drawn->rings == 3);
-        CHECK(drawn->angleLabel.empty());
+        CHECK(drawn->label.empty());
         CHECK_FALSE(fixture.scenePassesInLastFrame());
 
         SUBCASE("the pivot highlights nothing: it picks") {
@@ -1288,7 +1289,7 @@ TEST_SUITE("editor_ui.viewport") {
         CHECK(drawn->rings == 1);
         CHECK(drawn->highlighted == held.handle);
         CHECK(drawn->sweepPoints >= 2);
-        CHECK(drawn->angleLabel == "+30.0\xC2\xB0");
+        CHECK(drawn->label == "+30.0\xC2\xB0");
         CHECK(fixture.state().gizmoAngle == doctest::Approx(glm::radians(30.0f)));
 
         // Unsnapped, the other way: the sign and one decimal.
@@ -1301,7 +1302,7 @@ TEST_SUITE("editor_ui.viewport") {
         REQUIRE(drawn.has_value());
         CHECK(drawn->rings == 1);
         CHECK(drawn->sweepPoints >= 2);
-        CHECK(drawn->angleLabel == "-37.5\xC2\xB0");
+        CHECK(drawn->label == "-37.5\xC2\xB0");
 
         SUBCASE("back at the press: nothing swept, +0.0 degrees, and no entry") {
             dragTo(at);
@@ -1309,7 +1310,7 @@ TEST_SUITE("editor_ui.viewport") {
             REQUIRE(drawn.has_value());
             CHECK(drawn->rings == 1);
             CHECK(drawn->sweepPoints == 0);
-            CHECK(drawn->angleLabel == "+0.0\xC2\xB0");
+            CHECK(drawn->label == "+0.0\xC2\xB0");
             fixture.ui.events({release(MouseButton::Left, at.x, at.y)});
             fixture.frame();
             CHECK(fixture.session.document().history().cursor() == entries);
@@ -1326,7 +1327,7 @@ TEST_SUITE("editor_ui.viewport") {
             REQUIRE(drawn.has_value());
             CHECK(drawn->rings == 3);
             CHECK(drawn->sweepPoints == 0);
-            CHECK(drawn->angleLabel.empty());
+            CHECK(drawn->label.empty());
         }
         SUBCASE("past the image's edge the angle follows the pointer, kept inside the image") {
             const Vec2 image = fixture.state().imagePosition;
@@ -1334,10 +1335,10 @@ TEST_SUITE("editor_ui.viewport") {
             // Inside the image (the pointer is still where the drag above left it): below and right of
             // the pointer.
             const Vec2 inside = toward(-37.5f) - image;
-            CHECK(drawn->angleMin.x > inside.x);
-            CHECK(drawn->angleMin.y > inside.y);
-            CHECK(drawn->angleMin.x < inside.x + 30.0f);
-            CHECK(drawn->angleMin.y < inside.y + 30.0f);
+            CHECK(drawn->labelMin.x > inside.x);
+            CHECK(drawn->labelMin.y > inside.y);
+            CHECK(drawn->labelMin.x < inside.x + 30.0f);
+            CHECK(drawn->labelMin.y < inside.y + 30.0f);
 
             // Right of the image at its mid-height: the drag goes on, the angle stays at the pointer's
             // height, against the image's right edge.
@@ -1346,24 +1347,24 @@ TEST_SUITE("editor_ui.viewport") {
             drawn = fixture.panel->drawnGizmo(kInstance);
             REQUIRE(drawn.has_value());
             CHECK(drawn->rings == 1);
-            CHECK_FALSE(drawn->angleLabel.empty());
-            CHECK(drawn->angleMax.x <= size.x);
-            CHECK(drawn->angleMax.x > size.x - 1.0f);
-            CHECK(drawn->angleMin.x > 0.0f);
-            CHECK(drawn->angleMin.y > 0.5f * size.y);
-            CHECK(drawn->angleMin.y < 0.5f * size.y + 30.0f);
+            CHECK_FALSE(drawn->label.empty());
+            CHECK(drawn->labelMax.x <= size.x);
+            CHECK(drawn->labelMax.x > size.x - 1.0f);
+            CHECK(drawn->labelMin.x > 0.0f);
+            CHECK(drawn->labelMin.y > 0.5f * size.y);
+            CHECK(drawn->labelMin.y < 0.5f * size.y + 30.0f);
 
             // Below and right of the image: in its bottom-right corner.
             const Vec2 corner{image.x + size.x + 60.0f, image.y + size.y + 60.0f};
             dragTo(corner);
             drawn = fixture.panel->drawnGizmo(kInstance);
             REQUIRE(drawn.has_value());
-            CHECK(drawn->angleMax.x <= size.x);
-            CHECK(drawn->angleMax.x > size.x - 1.0f);
-            CHECK(drawn->angleMax.y <= size.y);
-            CHECK(drawn->angleMax.y > size.y - 1.0f);
-            CHECK(drawn->angleMin.x > 0.0f);
-            CHECK(drawn->angleMin.y > 0.0f);
+            CHECK(drawn->labelMax.x <= size.x);
+            CHECK(drawn->labelMax.x > size.x - 1.0f);
+            CHECK(drawn->labelMax.y <= size.y);
+            CHECK(drawn->labelMax.y > size.y - 1.0f);
+            CHECK(drawn->labelMin.x > 0.0f);
+            CHECK(drawn->labelMin.y > 0.0f);
 
             fixture.ui.events({release(MouseButton::Left, corner.x, corner.y)});
             fixture.frame();
@@ -1379,7 +1380,7 @@ TEST_SUITE("editor_ui.viewport") {
             CHECK(drawn->rings == 3);
             CHECK(drawn->highlighted == GizmoHandle::None);
             CHECK(drawn->sweepPoints == 0);
-            CHECK(drawn->angleLabel.empty());
+            CHECK(drawn->label.empty());
             const Vec2 end = toward(-37.5f);
             fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
             fixture.frame();
@@ -1434,7 +1435,7 @@ TEST_SUITE("editor_ui.viewport") {
         REQUIRE(drawn.has_value());
         CHECK(drawn->rings == 1);
         CHECK(drawn->highlighted == GizmoHandle::Y);
-        CHECK(drawn->angleLabel == "+30.0\xC2\xB0");
+        CHECK(drawn->label == "+30.0\xC2\xB0");
 
         fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
         fixture.frame();
@@ -1442,6 +1443,210 @@ TEST_SUITE("editor_ui.viewport") {
         drawn = fixture.panel->drawnGizmo(kInstance);
         REQUIRE(drawn.has_value());
         CHECK(drawn->rings == 3);
-        CHECK(drawn->angleLabel.empty());
+        CHECK(drawn->label.empty());
+    }
+
+    TEST_CASE("the scale tool draws its cubes, planes and centre and highlights the hovered handle") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
+        fixture.frame();
+        std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->tool == ViewportTool::Scale);
+        CHECK(drawn->cubes == 3);
+        CHECK(drawn->rings == 0);
+        CHECK(drawn->highlighted == GizmoHandle::None); // nothing under the pointer
+        CHECK(drawn->label.empty());                    // the factor only during a drag
+
+        const std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        REQUIRE(gizmo->tool == ViewportTool::Scale);
+        const Vec2 image = fixture.state().imagePosition;
+        const auto hover = [&fixture](Vec2 pixel) {
+            fixture.ui.events({mouseMoved(pixel.x, pixel.y)});
+            fixture.frame();
+            fixture.frame();
+            return fixture.highlighted();
+        };
+
+        // An axis's cube, a plane square and the centre square (unlike translate's pivot, a handle).
+        const GizmoLayout& handles = gizmo->scale.handles;
+        CHECK(hover(image + handles.axisEnds[1]) == GizmoHandle::Y);
+        CHECK_FALSE(fixture.scenePassesInLastFrame());
+        const std::array<Vec2, 4>& square = handles.planes[0];
+        CHECK(hover(image + 0.25f * (square[0] + square[1] + square[2] + square[3])) == GizmoHandle::XY);
+        CHECK(hover(image + handles.center) == GizmoHandle::Center);
+        CHECK(hover(image + Vec2{10.0f, 10.0f}) == GizmoHandle::None);
+
+        SUBCASE("an axis seen end-on is not drawn") {
+            // Level with the pivot, looking at it along the Z axis.
+            fixture.state().camera.position = gizmo->frame.origin + Vec3{0.0f, 0.0f, 5.0f};
+            fixture.state().camera.yaw = 0.0f;
+            fixture.state().camera.pitch = 0.0f;
+            fixture.frame();
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->cubes == 2);
+        }
+        SUBCASE("not in game view, nor without a selection") {
+            REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+            fixture.frame();
+            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+            REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+            REQUIRE(fixture.session.execute("ith.edit.select_none").hasValue());
+            fixture.frame();
+            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+        }
+    }
+
+    TEST_CASE("a drag of the scale gizmo's centre highlights the centre while held") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
+        fixture.frame();
+        const std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        const Vec2 at = fixture.state().imagePosition + gizmo->scale.handles.center;
+        fixture.ui.events({mouseMoved(at.x, at.y)});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, at.x, at.y)});
+        REQUIRE(fixture.state().gizmoScale.has_value());
+        CHECK(fixture.state().gizmoScale->handle == GizmoHandle::Center);
+        // Away from the centre square: the highlight is the held handle, not a hover.
+        const Vec2 end = at + Vec2{40.0f, -40.0f};
+        fixture.ui.events({mouseMoved(end.x, end.y)});
+        static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+        fixture.frame();
+        CHECK(fixture.highlighted() == GizmoHandle::Center);
+        fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+        fixture.frame();
+        CHECK_FALSE(fixture.viewportInput.holdsDrag());
+    }
+
+    TEST_CASE("a scale drag highlights the dragged handle and shows the factor, until the release or Esc") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
+        fixture.frame();
+        const std::size_t entries = fixture.session.document().history().cursor();
+        const std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        const Vec2 at = fixture.state().imagePosition + gizmo->scale.handles.axisEnds[1]; // Y's cube
+        fixture.ui.events({mouseMoved(at.x, at.y)});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, at.x, at.y)});
+        REQUIRE(fixture.viewportInput.gesture() == ViewportGesture::Gizmo);
+        REQUIRE(fixture.state().gizmoScale.has_value());
+        const GizmoScaleGrab held = *fixture.state().gizmoScale;
+        CHECK(held.handle == GizmoHandle::Y);
+        // The pointer's travel along the handle's direction for a factor, in window pixels (scale 1).
+        const auto toward = [&held, at](float factor) {
+            return at + held.direction * (held.arrowPixels * (factor - 1.0f));
+        };
+        const auto dragTo = [&fixture](Vec2 pixel) {
+            fixture.ui.events({mouseMoved(pixel.x, pixel.y)});
+            static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+            fixture.frame();
+        };
+        // "×" and the number, as the text shows a factor.
+        const auto times = [](std::string_view number) { return std::string("\xC3\x97") + std::string(number); };
+
+        // Snapped to the default step of 0.25.
+        dragTo(toward(1.3f));
+        std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->tool == ViewportTool::Scale);
+        CHECK(drawn->cubes == 3);
+        CHECK(drawn->highlighted == GizmoHandle::Y);
+        CHECK(drawn->label == times("1.25"));
+
+        // Unsnapped, below 1: two decimals.
+        // The store directly, as for rotate: commands are refused while the drag's transaction is open.
+        Viewports& viewports = fixture.session.viewports();
+        viewports.setSnap(ViewportTool::Scale, false, viewports.snap(ViewportTool::Scale).step);
+        const Vec2 end = toward(0.627f);
+        dragTo(end);
+        drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->highlighted == GizmoHandle::Y);
+        CHECK(drawn->label == times("0.63"));
+
+        SUBCASE("back at the press: a factor of 1.00, and no entry") {
+            dragTo(at);
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->label == times("1.00"));
+            fixture.ui.events({release(MouseButton::Left, at.x, at.y)});
+            fixture.frame();
+            CHECK(fixture.session.document().history().cursor() == entries);
+        }
+        SUBCASE("released: one Scale entry, and the handles without text") {
+            fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+            fixture.frame();
+            CHECK_FALSE(fixture.viewportInput.holdsDrag());
+            CHECK(fixture.session.document().history().cursor() == entries + 1);
+            CHECK(fixture.session.document().history().entries().back().name == "Scale");
+            fixture.frame();
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->cubes == 3);
+            CHECK(drawn->label.empty());
+            CHECK(drawn->labelMax == Vec2{0.0f});
+        }
+        SUBCASE("past the image's edge the factor follows the pointer, kept inside the image") {
+            const Vec2 image = fixture.state().imagePosition;
+            const Vec2 size = fixture.state().imageSize;
+            // Inside the image: below and right of the pointer.
+            const Vec2 inside = end - image;
+            CHECK(drawn->labelMin.x > inside.x);
+            CHECK(drawn->labelMin.y > inside.y);
+            CHECK(drawn->labelMin.x < inside.x + 30.0f);
+            CHECK(drawn->labelMin.y < inside.y + 30.0f);
+
+            // Below and right of the image: in its bottom-right corner.
+            const Vec2 corner{image.x + size.x + 60.0f, image.y + size.y + 60.0f};
+            dragTo(corner);
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK_FALSE(drawn->label.empty());
+            CHECK(drawn->labelMax.x <= size.x);
+            CHECK(drawn->labelMax.x > size.x - 1.0f);
+            CHECK(drawn->labelMax.y <= size.y);
+            CHECK(drawn->labelMax.y > size.y - 1.0f);
+
+            // Above and left of the image: in its top-left corner.
+            dragTo(image - Vec2{60.0f, 40.0f});
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->labelMin.x >= 0.0f);
+            CHECK(drawn->labelMin.x < 1.0f);
+            CHECK(drawn->labelMin.y >= 0.0f);
+            CHECK(drawn->labelMin.y < 1.0f);
+
+            fixture.ui.events({release(MouseButton::Left, corner.x, corner.y)});
+            fixture.frame();
+            CHECK_FALSE(fixture.viewportInput.holdsDrag());
+        }
+        SUBCASE("after Esc the dead drag, still held, highlights nothing and shows no factor") {
+            fixture.session.document().transactions().cancelOpen(); // what Esc does through the keymap
+            static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+            fixture.frame();
+            CHECK(fixture.viewportInput.holdsDrag());
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->cubes == 3);
+            CHECK(drawn->highlighted == GizmoHandle::None);
+            CHECK(drawn->label.empty());
+            fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+            fixture.frame();
+            CHECK(fixture.session.document().history().cursor() == entries);
+        }
     }
 }

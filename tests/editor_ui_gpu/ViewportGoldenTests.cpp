@@ -3,18 +3,19 @@
 // the editor UI in a 640 x 400 window at display scale 1, on the software GPU of each backend (WARP on
 // Direct3D 12, lavapipe on Vulkan) with every shader compiled from Slang at run time, read back and
 // compared with tests/editor_ui_gpu/golden/viewport_<backend>.ppm (GoldenImage.h). ITH_UPDATE_GOLDEN=1
-// writes the images instead. A second test on each backend resizes and hides the viewport across
-// frames, so its targets are destroyed and recreated under the debug layers, and must end on the same
-// image. A third shows the same scene from a low camera in a wide 1280 x 448 window, where most of the
-// grid is seen at a grazing angle (viewport_grazing_<backend>.ppm): its lines must fade out there
-// instead of aliasing into false curves, and the grid must not end on a visible rim. A fourth picks
-// by readback (ADR-0042 rules 21 and 22) at framebuffer scale 2: clicks select the cube, add the
-// sphere, toggle the cube out and clear on empty space. A fifth shows the default scene with the
-// cube selected and the translate gizmo over it (viewport_gizmo_<backend>.ppm, ADR-0042 rule 24), and
-// a sixth the same with the rotate gizmo's three rings (viewport_rotate_gizmo_<backend>.ppm,
-// ADR-0055 rule 4). A seventh picks in the play viewport of a Simulate session, where the cube is
-// moved in the game world only (ADR-0053 decision 16): the clicks hit the game world and change the
-// play selection.
+// writes the images instead. A second test on each backend shows the same scene from a low camera in
+// a wide 1280 x 448 window, where most of the grid is seen at a grazing angle
+// (viewport_grazing_<backend>.ppm): its lines must fade out there instead of aliasing into false
+// curves, and the grid must not end on a visible rim. A third resizes and hides the viewport across
+// frames, so its targets are destroyed and recreated under the debug layers, and must end on the
+// first image. A fourth shows the default scene with the cube selected and the translate gizmo over
+// it (viewport_gizmo_<backend>.ppm, ADR-0042 rule 24), a fifth the same with the rotate gizmo's three
+// rings (viewport_rotate_gizmo_<backend>.ppm, ADR-0055 rule 4), and a sixth with the scale gizmo's
+// axes, cubes, planes and centre (viewport_scale_gizmo_<backend>.ppm, ADR-0055 rule 10). A seventh
+// picks by readback (ADR-0042 rules 21 and 22) at framebuffer scale 2: clicks select the cube, add
+// the sphere, toggle the cube out and clear on empty space. An eighth picks in the play viewport of a
+// Simulate session, where the cube is moved in the game world only (ADR-0053 decision 16): the clicks
+// hit the game world and change the play selection.
 
 #include "ith/ecs/StableId.h"
 #include "ith/ecs/World.h"
@@ -314,7 +315,7 @@ Image renderGolden(rhi::Device& device, const Shot& shot) {
 }
 
 // The default scene with the cube selected: tinted, with the gizmo of the tool `toolCommand` selects
-// at its pivot drawn over the image by the UI (ADR-0042 rule 24, ADR-0055 rule 4). Selected in the
+// at its pivot drawn over the image by the UI (ADR-0042 rule 24, ADR-0055 rules 4 and 10). Selected in the
 // first frame, so the second and third draw the gizmo; the scene renders once.
 Image renderGizmo(rhi::Device& device, const char* toolCommand) {
     const Shot shot = defaultShot();
@@ -547,6 +548,14 @@ TEST_SUITE("editor_ui_gpu.viewport") {
         checkGolden(renderGizmo(*device, "ith.viewport.rotate_tool"), "viewport_rotate_gizmo_d3d12");
     }
 
+    TEST_CASE("the scale gizmo over the selected cube on WARP matches its golden image") {
+        std::optional<rhi::Device> device = softwareDevice(rhi::Backend::D3D12);
+        if (!device) {
+            return;
+        }
+        checkGolden(renderGizmo(*device, "ith.viewport.scale_tool"), "viewport_scale_gizmo_d3d12");
+    }
+
     TEST_CASE("clicks on WARP at framebuffer scale 2 pick the cube, add the sphere, toggle and clear") {
         std::optional<rhi::Device> device = softwareDevice(rhi::Backend::D3D12);
         if (!device) {
@@ -602,6 +611,14 @@ TEST_SUITE("editor_ui_gpu.viewport") {
             return;
         }
         checkGolden(renderGizmo(*device, "ith.viewport.rotate_tool"), "viewport_rotate_gizmo_vulkan");
+    }
+
+    TEST_CASE("the scale gizmo over the selected cube on lavapipe matches its golden image") {
+        std::optional<rhi::Device> device = softwareDevice(rhi::Backend::Vulkan);
+        if (!device || !isLavapipe(*device)) {
+            return;
+        }
+        checkGolden(renderGizmo(*device, "ith.viewport.scale_tool"), "viewport_scale_gizmo_vulkan");
     }
 
     TEST_CASE("clicks on lavapipe at framebuffer scale 2 pick the cube, add the sphere, toggle and clear") {

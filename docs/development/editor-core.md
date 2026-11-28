@@ -608,8 +608,7 @@ The translate gizmo ([ADR-0042](../decisions/0042-editor-viewport.md) rules 23 t
 rotate gizmo and the scale gizmo
 ([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 1 to 16) have two
 headless halves: the pure math in `Gizmo.h`, and the session side in `ViewportGizmo.h`, which the
-viewport consumer runs. The editor UI only draws them ([editor UI](editor-ui.md#viewport)); it
-doesn't draw the scale gizmo yet, though its handles already take presses.
+viewport consumer runs. The editor UI only draws them ([editor UI](editor-ui.md#viewport)).
 
 **The math** (`Gizmo.h`; pure, thread-safe). Pixels are image pixels: window pixels from the
 image's top-left corner.
@@ -822,9 +821,7 @@ report-only) times each tool's layout plus hit test on a 1280 x 800 image.
 
 **Not yet.** Each preview frame applies one patch per root, and `Transactions::merge` compares it
 with every earlier inverse of the drag, so a drag of many roots costs quadratic work per frame.
-Indexing the collected inverse by entity is follow-up work. The editor UI doesn't draw the scale
-gizmo yet (ADR-0055 slice 5): until it does, the Scale tool's handles, the pivot included, take
-presses without being shown.
+Indexing the collected inverse by entity is follow-up work.
 
 ## View models
 

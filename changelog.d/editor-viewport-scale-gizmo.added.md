@@ -6,4 +6,7 @@
   mirrored entity stays mirrored. Several selected entities each scale about their own origin, and
   children follow. Esc or switching away from the editor puts everything back, Alt at the press
   scales copies instead, and a drag that ends where it began records nothing. In the Scale tool a
-  click on the pivot scales instead of selecting. The handles aren't drawn yet.
+  click on the pivot scales instead of selecting. The handles are three axis lines ending in
+  cubes, three plane squares and the white centre square, with the handle under the pointer
+  highlighted. While dragging, the dragged handle stays highlighted and the factor shows next to
+  the pointer (`×1.25`).

@@ -9,5 +9,5 @@
   axes with the world or with the primary's rotation, and entities under rotated or scaled
   parents move correctly in the world. An axis seen nearly end-on, or a plane seen nearly
   edge-on, fades out and can't be grabbed. A press away from the handles, or on the pivot itself,
-  still selects as before. The gizmo isn't shown with the Rotate or Scale tool, in game view, or
-  while another edit (such as a Details field being typed into) is in progress.
+  still selects as before. The gizmo isn't shown in game view, or while another edit (such as a
+  Details field being typed into) is in progress.
