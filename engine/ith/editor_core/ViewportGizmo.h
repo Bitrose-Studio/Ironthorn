@@ -184,9 +184,10 @@ public:
     // rotation becomes normalize(R q), where q is its rotation at the press and R the rotation of
     // P^-1 Q P (decompose), P being the parent's world 3x3 (identity for a root of the world): the
     // turn seen in the parent's space. That is exact under parents with a uniform scale, mirrored or
-    // tiny ones included, and the closest rotation under one with a non-uniform scale. Both values
-    // come from the press, so nothing drifts. An angle equal to the last applied one applies nothing; when any
-    // root's new translation or rotation is not finite, the whole frame is skipped. Otherwise as the
+    // tiny ones included; under one with a non-uniform scale it is an approximation (decompose's
+    // Gram-Schmidt split, x first, drops the shear), not in general the closest rotation. Both values
+    // come from the press, so nothing drifts. An angle equal to the last applied one applies nothing;
+    // when any root's new translation or rotation is not finite, the whole frame is skipped. Otherwise as the
     // translate preview.
     //
     // Scale: the factor is dragGizmoScale's (at least kGizmoMinScaleFactor), rounded by
@@ -202,7 +203,7 @@ public:
     Expected<void> preview(Vec2 pixel);
 
     // Ends the drag: one undo entry for everything previewed. When the change applied last is the
-    // identity (delta zero; an angle of zero or a whole number of turns, within about 1e-4 radians;
+    // identity (delta zero; an angle of zero or a whole number of turns, by isWholeGizmoTurn;
     // a factor of exactly 1: a press and release without a move, nothing that can move, a drag back
     // to the start or once around) it cancels instead, so an Alt press leaves no copies and no entry.
     // Nothing after Esc.

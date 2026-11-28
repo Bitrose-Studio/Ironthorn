@@ -316,6 +316,11 @@ struct GizmoRingGrab {
 // Precondition (asserted): `step` is finite and positive; otherwise `angle` unchanged.
 [[nodiscard]] float snapGizmoAngle(float angle, float step) noexcept;
 
+// Whether `angle` radians is a whole number of turns, zero included, within about 1e-4 radians:
+// snapped steps that add up to a turn don't land on 2 pi exactly in float. False when `angle` isn't
+// finite. A rotate drag's release and its swept arc both go by it.
+[[nodiscard]] bool isWholeGizmoTurn(float angle) noexcept;
+
 // The swept arc of a rotate drag on screen, in image pixels (ADR-0055 rule 9).
 struct GizmoRingSweep {
     // The pivot's pixel: the fill fans out from it.
@@ -323,8 +328,8 @@ struct GizmoRingSweep {
     // The arc's points: the first at the grabbed point, then at most 2 pi / kGizmoRingPoints apart
     // along the ring, the last at the grabbed point turned by the swept angle.
     std::array<Vec2, kGizmoRingPoints + 1> points{};
-    // How many of `points` are used: 0 when the angle is a whole number of turns, else 2 to
-    // kGizmoRingPoints + 1.
+    // How many of `points` are used: 0 when the angle is a whole number of turns (isWholeGizmoTurn),
+    // else 2 to kGizmoRingPoints + 1.
     std::size_t count = 0;
 };
 

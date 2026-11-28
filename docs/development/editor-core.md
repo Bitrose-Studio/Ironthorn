@@ -402,8 +402,9 @@ panel is open or not: the `camera`, the `gameView` flag and the image rectangle 
 (`imagePosition`, `imageSize` in window pixels; `aspect()` is 1 until the panel has drawn) and
 whether the image is hovered with nothing on top of it (`imageHovered`), the last `click` on
 the image that the panel hasn't taken yet (see [Click picking](#click-picking)), and the gizmo
-handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab, angle and latest pointer in
-`gizmoRing`, `gizmoAngle` and `gizmoPointer`, see [Gizmos](#gizmos)). Next to them is one editor-wide state: the transform tool
+handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab and angle in `gizmoRing` and
+`gizmoAngle`, a scale drag's grab and factor in `gizmoScale` and `gizmoFactor`, and either one's
+latest pointer in `gizmoPointer`, see [Gizmos](#gizmos)). Next to them is one editor-wide state: the transform tool
 (translate at first), the gizmo space (world), a snapping toggle and step per tool (`snap(tool)`
 and `setSnap(tool, enabled, step)`,
 [ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 17: translate on at
@@ -631,7 +632,7 @@ image's top-left corner.
   can't be grabbed; it fades in up to `kGizmoOpaqueFacing` (0.2). No layout when the origin is
   behind the near plane.
 - `hitGizmo(layout, pixel, tolerance)` is the handle a press grabs: nothing within the tolerance of
-  the centre (there is no centre handle in P2, so a click on the pivot still picks), else the
+  the centre (translate has no centre handle in P2, so a click on the pivot still picks), else the
   nearest visible arrow within the tolerance (`kGizmoGrabTolerance`, 6 points, times the display
   scale), else the first visible plane square that contains the pixel.
 - `grabGizmo(handle, frame, ray)` starts a drag at the point the press's ray grabs;
@@ -669,9 +670,12 @@ The rotate gizmo's math, in the same header:
   signed (positive is right-handed about the axis), unbounded past ±180° and a full turn, and exact
   at the press for a ring facing the camera. An edge-on ring follows a sideways drag.
 - `snapGizmoAngle(angle, step)` rounds the angle to a multiple of the step, negative angles alike.
+- `isWholeGizmoTurn(angle)` says whether an angle is a whole number of turns, zero included, within
+  1e-4 radians: snapped steps that add up to a turn don't land on 2π exactly in float.
 - `sweepGizmoRing(camera, imageSize, grab, angle)` is the swept arc on screen for drawing: points
   from the grabbed point along the ring by the angle, past a full turn by the angle modulo a full
-  turn, at most 2π/64 apart, with the centre to fan the fill from.
+  turn, at most 2π/64 apart, with the centre to fan the fill from. A whole number of turns
+  (`isWholeGizmoTurn`) has no points.
 
 The scale gizmo's math, in the same header. Its frame is always the primary's own axes, whatever
 the world/local toggle says (ADR-0055 rule 13). `viewportGizmo` takes them from the primary's local
@@ -754,7 +758,7 @@ stretch->commit();
   rotation to turn it by. Roots skipped for their parent are logged once per drag (Info, `Gizmo`).
   A scale drag skips no root for its parent: it writes only the local scale, so every selected
   root with a `LocalTransform` scales.
-- `preview` sets each root's `LocalTransform.translation` to its translation at the press plus the
+- A translate drag's `preview(ray)` sets each root's `LocalTransform.translation` to its translation at the press plus the
   world-space delta in its parent's space (the inverse of the parent's world 3x3), so it moves the
   same in the world under rotated and scaled parents. The delta is snapped when the store's
   translate snapping is on, at its current step; the rotate and scale settings don't affect it. A
@@ -769,11 +773,11 @@ stretch->commit();
   of `P⁻¹ · Q · P` (`decompose`), `P` being the parent's world 3x3 (identity for a root of the
   world): the turn seen in the parent's space. That is exact under parents with a uniform scale,
   mirrored and tiny ones included, where the mirror and the scale cancel; under a non-uniform scale
-  the position is still exact and the rotation is the closest one (the parent's shear stays the
-  parent's). One patch per root sets both fields, always from the press values, so nothing drifts
+  the position is still exact, but the rotation is an approximation: `decompose` splits the matrix
+  by Gram-Schmidt, x first, and drops the shear, which doesn't in general give the closest rotation. One patch per root sets both fields, always from the press values, so nothing drifts
   over a long drag. An angle equal to the last applied one applies nothing, and a frame with a
   value that isn't finite is skipped whole.
-- **As built** (for the as-built notes on ADR-0055 rule 7): the rule writes the local rotation as
+- **As built** (ADR-0056): ADR-0055 rule 7 writes the local rotation as
   `normalize(qp⁻¹ · Q · qp · q)` with `qp` the parent's decomposed world rotation. That is wrong
   under a mirrored parent, whose decomposition folds the mirror into a negative z scale, so the
   build conjugates by the parent's whole 3x3 instead, as above. Under parents without a mirror both
@@ -788,8 +792,8 @@ stretch->commit();
   factor equal to the last applied one applies nothing, and a frame with a scale that isn't finite
   is skipped whole.
 - `commit` records the entry only when the last change applied isn't the identity: a non-zero
-  delta, an angle that isn't a whole number of turns (within 1e-4 radians, since snapped steps
-  that add up to a turn don't land on 2π exactly), or a factor other than exactly 1. Otherwise (a
+  delta, an angle that isn't a whole number of turns (`isWholeGizmoTurn`, as the swept arc), or a
+  factor other than exactly 1. Otherwise (a
   press and release without a move, nothing that can move, a drag back to the start or once
   around, a small scale drag that snaps to 1) it cancels, so an Alt press leaves no copies and no
   entry. `angle()` and `factor()` keep the last applied value after the drag ends, Esc included.
@@ -1327,7 +1331,7 @@ runner serves the headless tests and the editor's `--automation` run.
   the arrows' constant length on screen at any distance; end-on axes and edge-on planes hidden,
   ungrabbable and fading in; the hit test's order, tolerance and empty centre; axis and plane
   drags; the reach clamp toward the horizon; snapping in world and local frames;
-- the gizmo tests (`ViewportGizmoTests.cpp`), through a real `Input` with the keymap and viewport
+- the translate gizmo tests (`ViewportGizmoTests.cpp`), through a real `Input` with the keymap and viewport
   consumers: where the gizmo shows (the primary's world position, display scale 2) and where not
   (game view, playing, no image, no selection); local space; a drag
   previewed once per frame and one "Translate" entry on the release, with undo and redo; a press
@@ -1344,6 +1348,18 @@ runner serves the headless tests and the editor's `--automation` run.
   duplicate or an undo before the release left alone; a NaN root and an overflowing root skipping
   the whole frame; a tiny-scale parent moving and a zero-scale one skipped; and `GizmoDrag`'s
   refusals, its unchanged deltas and its cancel-on-destruction;
+- the rotate gizmo math tests (`GizmoRotateTests.cpp`): the rings' constant radius on screen, at
+  display scale 2 too; front, back, edge-on and behind-the-camera segments; the layout's refusals;
+  the hit test; drags right-handed about every axis in world and local space, the yaw ring at eye
+  level and both arcs of an edge-on ring; the grab's refusals; angle snapping; and the swept arc,
+  empty at whole turns, also those float misses by a hair;
+- the rotate gizmo tests (`ViewportGizmoTests.cpp`, `editor_core.viewport_rotate`): where the rings
+  show and not; one "Rotate" entry with exact undo; negative drags and drags past half a turn;
+  local space; several roots orbiting the primary's pivot; exact results under rotated, mirrored
+  and tiny uniform parents, the approximation under a non-uniform one, and a zero-scale parent's
+  root skipped; snapping by the rotate step only; Esc and focus loss; the Alt duplicate; releases
+  that change nothing; the pivot picking; the drag keeping its tool and frame; what a held drag
+  gives to draw; and `beginRotate`'s refusals;
 - the scale gizmo math tests (`GizmoScaleTests.cpp`): the layout matching translate's handles with
   the cube and centre sizes at display scale 1 and 2, and its refusals; the hit order (the centre
   square first, also over an axis's start; an axis by its line or its cube, the nearest of two;

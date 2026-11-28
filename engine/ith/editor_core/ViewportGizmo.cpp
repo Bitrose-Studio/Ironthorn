@@ -37,10 +37,6 @@ constexpr std::string_view kDuplicate = "ith.edit.duplicate";
 // there. Scale-invariant, so a tiny but uniform scale still moves.
 constexpr double kSingularDeterminant = 1e-6;
 
-// A rotate drag whose last angle is within this many radians of a whole number of turns changed
-// nothing: snapped steps that add up to a turn don't land on 2 pi exactly in float.
-constexpr float kWholeTurnTolerance = 1e-4f;
-
 // The inverse of the parent's 3x3, world-space directions to its space; std::nullopt when it
 // collapses a direction or the inverse isn't finite. In double, so a tiny scale's determinant
 // doesn't underflow.
@@ -71,8 +67,9 @@ bool finite(const Quat& value) noexcept {
 
 // The world-space turn `turn` seen in a parent's space: the rotation of P^-1 Q P, where P is the
 // parent's world 3x3 `parent` and `fromWorld` its inverse. A proper rotation for parents with a
-// uniform scale, mirrored or tiny ones included (the mirror and the scale cancel); the closest one
-// (decompose) for a non-uniform scale. std::nullopt when it isn't finite.
+// uniform scale, mirrored or tiny ones included (the mirror and the scale cancel). For a non-uniform
+// scale it is an approximation: decompose's Gram-Schmidt split, x first, which drops the shear and is
+// not in general the closest rotation. std::nullopt when it isn't finite.
 std::optional<Quat> turnInParent(const Mat3& fromWorld, const Quat& turn, const Mat3& parent) noexcept {
     const Quat rotation = decompose(Mat4(fromWorld * Mat3(turn) * parent)).rotation;
     if (!finite(rotation)) {
@@ -115,12 +112,6 @@ GizmoFrame scaleFrame(const World& world, Entity entity) noexcept {
         }
     }
     return gizmoFrame(own, GizmoSpace::Local);
-}
-
-// Whether `angle` (radians) is a whole number of turns, zero included, within kWholeTurnTolerance.
-bool wholeTurns(float angle) noexcept {
-    const float rest = std::fmod(std::abs(angle), kTwoPi);
-    return rest <= kWholeTurnTolerance || kTwoPi - rest <= kWholeTurnTolerance;
 }
 
 } // namespace
@@ -477,7 +468,7 @@ Expected<void> GizmoDrag::previewRotate(Vec2 pixel) {
 
 void GizmoDrag::commit() {
     // Nothing changed (the last change applied is the identity): an Alt press leaves no copies behind.
-    if (m_delta == Vec3(0.0f) && wholeTurns(m_angle) && m_factor == 1.0f) {
+    if (m_delta == Vec3(0.0f) && isWholeGizmoTurn(m_angle) && m_factor == 1.0f) {
         m_scope.cancel();
         return;
     }

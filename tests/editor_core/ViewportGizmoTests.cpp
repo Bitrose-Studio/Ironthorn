@@ -1022,7 +1022,7 @@ TEST_SUITE("editor_core.viewport_rotate") {
         fixture.frame({release(target.x, target.y)});
     }
 
-    TEST_CASE("under a non-uniformly scaled parent the position is exact and the rotation the closest") {
+    TEST_CASE("under a non-uniformly scaled parent the position is exact and the rotation approximate") {
         Fixture fixture;
         fixture.create(1, Vec3{0.0f}, std::nullopt, ith::Transform{}.rotation, Vec3{1.0f, 2.0f, 1.0f});
         const ith::Quat start = about(20.0f, ith::kWorldRight);

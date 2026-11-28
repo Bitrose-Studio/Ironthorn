@@ -574,6 +574,12 @@ float snapGizmoAngle(float angle, float step) noexcept {
     return std::round(angle / step) * step;
 }
 
+bool isWholeGizmoTurn(float angle) noexcept {
+    constexpr float kTolerance = 1e-4f; // radians
+    const float rest = std::fmod(std::abs(angle), kTwoPi);
+    return rest <= kTolerance || kTwoPi - rest <= kTolerance;
+}
+
 std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 imageSize, const GizmoRingGrab& grab,
                                              float angle) noexcept {
     if (!std::isfinite(angle) || !hasImageArea(imageSize)) {
@@ -587,10 +593,10 @@ std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 im
     }
     GizmoRingSweep sweep;
     sweep.center = *center;
-    const float swept = std::fmod(angle, kTwoPi);
-    if (swept == 0.0f) {
+    if (isWholeGizmoTurn(angle)) {
         return sweep;
     }
+    const float swept = std::fmod(angle, kTwoPi);
     // At least one step, at most kGizmoRingPoints: |swept| is below a full turn.
     const std::size_t steps =
         std::clamp(static_cast<std::size_t>(std::ceil(std::abs(swept) / kRingStep)), std::size_t{1}, kGizmoRingPoints);

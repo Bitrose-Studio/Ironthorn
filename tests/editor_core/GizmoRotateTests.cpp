@@ -378,4 +378,35 @@ TEST_SUITE("editor_core.gizmo_rotate") {
         REQUIRE(full.has_value());
         CHECK(full->count == kGizmoRingPoints + 1);
     }
+
+    // Regression: the release counts a whole turn within a tolerance, and so must the arc, or snapped
+    // steps that add up to a turn a hair short in float fill nearly the whole disc.
+    TEST_CASE("no swept arc for a whole turn that float misses by a hair") {
+        const EditorCamera camera = cameraAt(Vec3{0.0f, 0.0f, 5.0f});
+        const GizmoRingLayout layout = layoutOf(camera);
+        const GizmoRingGrab grab = grabAt(camera, layout, GizmoHandle::Z, layout.center + Vec2{0.0f, -100.0f});
+        const auto points = [&](float angle) {
+            const std::optional<ith::GizmoRingSweep> sweep = ith::sweepGizmoRing(camera, kImage, grab, angle);
+            REQUIRE(sweep.has_value());
+            return sweep->count;
+        };
+
+        // One float below a turn, and a little either side of one, both ways round.
+        for (const float angle : {std::nextafter(ith::kTwoPi, 0.0f), ith::kTwoPi - 5e-5f, ith::kTwoPi + 5e-5f}) {
+            CAPTURE(angle);
+            CHECK(points(angle) == 0);
+            CHECK(points(-angle) == 0);
+        }
+        // Snapped steps adding up to one, two and three turns.
+        for (const int degrees : {1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 24, 30, 36, 40, 45, 60, 72, 90, 120}) {
+            const float step = glm::radians(static_cast<float>(degrees));
+            for (const int turns : {1, 2, 3}) {
+                CAPTURE(degrees);
+                CAPTURE(turns);
+                const float angle = ith::snapGizmoAngle(static_cast<float>(turns) * ith::kTwoPi, step);
+                CHECK(points(angle) == 0);
+                CHECK(points(-angle) == 0);
+            }
+        }
+    }
 }

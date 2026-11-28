@@ -596,7 +596,8 @@ is highlighted. The theme colours come from `srgbColor()`, shared with `applyThe
 
 While a rotate drag is held (`ViewportGizmo::rotation`), only the dragged ring is drawn, in
 `gizmoHovered`. Under it, the swept arc is filled from the pivot in `gizmoHovered` at 25 %; it is
-concave past half a turn, and past a full turn it shows the angle modulo 360°. Over it, the signed
+concave past half a turn, past a full turn it shows the angle modulo 360°, and at a whole number of
+turns nothing is filled. Over it, the signed
 angle in degrees with one decimal (`+37.5°`, `+0.0°` back at the start) sits on a backdrop below and
 right of the pointer the drag last previewed at (`ViewportGizmoRotation::pointer`; ImGui doesn't see
 the pointer during a held viewport drag), also once the pointer has left the image (the drag goes

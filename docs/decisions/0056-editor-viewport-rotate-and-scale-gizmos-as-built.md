@@ -67,7 +67,7 @@ Placing the drag's text (item 6):
    consequences. A root whose parent gives no finite rotation is skipped, like one with a singular
    parent.
 5. **The swept arc** (rule 9) is a sector filled from the pivot, from the grabbed point through the
-   angle modulo a full turn with its sign. It is not drawn when that remainder is zero or a point of
+   angle modulo a full turn with its sign. It is not drawn when the angle is within 1e-4 rad of a whole number of turns or a point of
    the arc is not in front of the near plane. *Reason:* a sector from the pivot shows the angle
    itself.
 6. **The drag's text** (rules 9 and 16). The angle and the factor sit on a backdrop below and right
