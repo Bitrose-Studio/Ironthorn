@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -80,6 +81,42 @@ std::optional<Quat> turnInParent(const Mat3& fromWorld, const Quat& turn, const 
     return rotation;
 }
 
+// The transaction, and so the undo entry, a drag of `tool` opens (ADR-0055 rule 1).
+std::string_view transactionName(ViewportTool tool) noexcept {
+    switch (tool) {
+        case ViewportTool::Translate:
+            return "Translate";
+        case ViewportTool::Rotate:
+            return "Rotate";
+        case ViewportTool::Scale:
+            return "Scale";
+    }
+    return "Translate";
+}
+
+// The scale gizmo's frame: `entity`'s own axes (ADR-0055 rule 13), at its world position. They come
+// from its local rotation under its parent's world matrix, with only the signs of its local scale,
+// so a zero or tiny scale of its own keeps them (the world matrix's columns would collapse). A parent
+// that collapses a direction still gives the world's axes, as gizmoFrame does.
+GizmoFrame scaleFrame(const World& world, Entity entity) noexcept {
+    Mat4 own = world.worldMatrixOf(entity);
+    if (const auto* local = world.get<const LocalTransform>(entity); local != nullptr) {
+        Mat3 axes = glm::mat3_cast(local->value.rotation);
+        for (int axis = 0; axis < 3; ++axis) {
+            if (local->value.scale[axis] < 0.0f) {
+                axes[axis] = -axes[axis]; // a mirrored axis points the other way
+            }
+        }
+        if (const auto* link = world.get<const ChildOf>(entity); link != nullptr) {
+            axes = Mat3(world.worldMatrixOf(link->parent)) * axes;
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            own[axis] = Vec4(axes[axis], 0.0f);
+        }
+    }
+    return gizmoFrame(own, GizmoSpace::Local);
+}
+
 // Whether `angle` (radians) is a whole number of turns, zero included, within kWholeTurnTolerance.
 bool wholeTurns(float angle) noexcept {
     const float rest = std::fmod(std::abs(angle), kTwoPi);
@@ -91,11 +128,17 @@ bool wholeTurns(float angle) noexcept {
 std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const ViewportState& state,
                                            float displayScale) {
     const EditorDocument& document = session.document();
-    // A held rotate drag keeps its tool and its frame from the press, as the drag does.
-    const bool rotating = state.gizmoDrag != GizmoHandle::None && state.gizmoRing.has_value();
-    const ViewportTool tool = rotating ? ViewportTool::Rotate : session.viewports().tool();
-    if (tool == ViewportTool::Scale || state.gameView || document.playing() || document.opening() ||
-        !hasImageArea(state.imageSize)) {
+    // A held rotate or scale drag keeps its tool and its frame from the press, as the drag does.
+    const bool held = state.gizmoDrag != GizmoHandle::None;
+    const bool rotating = held && state.gizmoRing.has_value();
+    const bool scaling = held && state.gizmoScale.has_value();
+    ViewportTool tool = session.viewports().tool();
+    if (rotating) {
+        tool = ViewportTool::Rotate;
+    } else if (scaling) {
+        tool = ViewportTool::Scale;
+    }
+    if (state.gameView || document.playing() || document.opening() || !hasImageArea(state.imageSize)) {
         return std::nullopt;
     }
     // Another interaction (a Details field being typed into, say) would refuse a drag: no handle is
@@ -118,9 +161,16 @@ std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const V
     if (entity.isNull()) {
         return std::nullopt;
     }
-    ViewportGizmo gizmo{.tool = tool,
-                        .frame = rotating ? state.gizmoRing.value_or(GizmoRingGrab{}).frame
-                                          : gizmoFrame(world.worldMatrixOf(entity), session.viewports().gizmoSpace())};
+    // The scale gizmo is always along the primary's own axes, whatever the space (ADR-0055 rule 13).
+    GizmoFrame frame = tool == ViewportTool::Scale
+                           ? scaleFrame(world, entity)
+                           : gizmoFrame(world.worldMatrixOf(entity), session.viewports().gizmoSpace());
+    if (rotating) {
+        frame = state.gizmoRing.value_or(GizmoRingGrab{}).frame;
+    } else if (scaling) {
+        frame = state.gizmoScale.value_or(GizmoScaleGrab{}).frame;
+    }
+    ViewportGizmo gizmo{.tool = tool, .frame = frame};
     const float size = kGizmoArrowLength * displayScale;
     if (tool == ViewportTool::Translate) {
         const std::optional<GizmoLayout> layout = layoutGizmo(state.camera, state.imageSize, gizmo.frame, size);
@@ -128,6 +178,19 @@ std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const V
             return std::nullopt;
         }
         gizmo.layout = *layout;
+        return gizmo;
+    }
+    if (tool == ViewportTool::Scale) {
+        const std::optional<GizmoScaleLayout> layout =
+            layoutGizmoScale(state.camera, state.imageSize, gizmo.frame, size);
+        if (!layout.has_value()) {
+            return std::nullopt;
+        }
+        gizmo.scale = *layout;
+        if (scaling) {
+            gizmo.scaling = ViewportGizmoScaling{
+                .handle = state.gizmoDrag, .factor = state.gizmoFactor, .pointer = state.gizmoPointer};
+        }
         return gizmo;
     }
     const std::optional<GizmoRingLayout> rings = layoutGizmoRings(state.camera, state.imageSize, gizmo.frame, size);
@@ -146,11 +209,12 @@ std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const V
     return gizmo;
 }
 
-// What begin() and beginRotate() share: the open transaction and the roots.
+// What begin(), beginRotate() and beginScale() share: the open transaction and the roots.
 struct GizmoDrag::Opened {
     TransactionScope scope;
     PropertyPath translation;
     PropertyPath rotation;
+    PropertyPath scale;
     std::vector<Root> roots;
 };
 
@@ -161,6 +225,7 @@ GizmoDrag::GizmoDrag(EditorSession& session, ViewportTool tool, GizmoHandle hand
       m_scope(std::move(opened.scope)),
       m_translation(std::move(opened.translation)),
       m_rotation(std::move(opened.rotation)),
+      m_scalePath(std::move(opened.scale)),
       m_roots(std::move(opened.roots)) {}
 
 Expected<GizmoDrag> GizmoDrag::begin(EditorSession& session, GizmoHandle handle, const GizmoFrame& frame,
@@ -182,6 +247,16 @@ Expected<GizmoDrag> GizmoDrag::beginRotate(EditorSession& session, const GizmoRi
     }
     GizmoDrag drag(session, ViewportTool::Rotate, grab.handle, std::move(*opened));
     drag.m_ring = grab;
+    return drag;
+}
+
+Expected<GizmoDrag> GizmoDrag::beginScale(EditorSession& session, const GizmoScaleGrab& grab, bool duplicate) {
+    Expected<Opened> opened = open(session, ViewportTool::Scale, grab.handle != GizmoHandle::None, duplicate);
+    if (!opened) {
+        return makeUnexpected(std::move(opened).error());
+    }
+    GizmoDrag drag(session, ViewportTool::Scale, grab.handle, std::move(*opened));
+    drag.m_scale = grab;
     return drag;
 }
 
@@ -210,6 +285,10 @@ Expected<GizmoDrag::Opened> GizmoDrag::open(EditorSession& session, ViewportTool
     if (!rotation) {
         return makeUnexpected(std::move(rotation).error());
     }
+    Expected<PropertyPath> scale = PropertyPath::parse(typeOf<LocalTransform>(), "value.scale");
+    if (!scale) {
+        return makeUnexpected(std::move(scale).error());
+    }
     const CommandDesc* duplicateCommand = nullptr;
     if (duplicate) {
         if (Expected<void> allowed = session.commands().canExecute(session, kDuplicate); !allowed) {
@@ -218,7 +297,7 @@ Expected<GizmoDrag::Opened> GizmoDrag::open(EditorSession& session, ViewportTool
         duplicateCommand = session.commands().find(kDuplicate);
     }
 
-    TransactionScope scope = document.transactions().begin(tool == ViewportTool::Rotate ? "Rotate" : "Translate");
+    TransactionScope scope = document.transactions().begin(std::string(transactionName(tool)));
     if (duplicateCommand != nullptr) {
         // Inside the open transaction, which the command's changes join: the copies become the
         // selection, and one undo entry holds both the copies and their move. The registry refuses
@@ -254,8 +333,10 @@ Expected<GizmoDrag::Opened> GizmoDrag::open(EditorSession& session, ViewportTool
         Root root{.entity = entity,
                   .translation = local->value.translation,
                   .rotation = local->value.rotation,
+                  .scale = local->value.scale,
                   .position = Vec3(world.worldMatrixOf(entity)[3])};
-        if (const auto* link = world.get<const ChildOf>(entity); link != nullptr) {
+        // A scale drag writes only the local scale: the parent's matrix doesn't matter.
+        if (const auto* link = world.get<const ChildOf>(entity); link != nullptr && tool != ViewportTool::Scale) {
             const Mat4 parent = world.worldMatrixOf(link->parent);
             const std::optional<Mat3> fromWorld = fromWorldOf(Mat3(parent));
             if (!fromWorld.has_value()) {
@@ -281,6 +362,7 @@ Expected<GizmoDrag::Opened> GizmoDrag::open(EditorSession& session, ViewportTool
     return Opened{.scope = std::move(scope),
                   .translation = std::move(*translation),
                   .rotation = std::move(*rotation),
+                  .scale = std::move(*scale),
                   .roots = std::move(roots)};
 }
 
@@ -321,10 +403,44 @@ Expected<void> GizmoDrag::preview(const Ray& ray) {
 }
 
 Expected<void> GizmoDrag::preview(Vec2 pixel) {
-    ITH_ASSERT_MSG(m_tool == ViewportTool::Rotate, "a pixel previews a rotate drag");
-    if (m_tool != ViewportTool::Rotate || !m_scope.active() || m_roots.empty()) {
+    ITH_ASSERT_MSG(m_tool != ViewportTool::Translate, "a pixel previews a rotate or scale drag");
+    if (m_tool == ViewportTool::Translate || !m_scope.active() || m_roots.empty()) {
         return {}; // Esc cancelled the drag (it waits for its release), or nothing can move
     }
+    return m_tool == ViewportTool::Rotate ? previewRotate(pixel) : previewScale(pixel);
+}
+
+Expected<void> GizmoDrag::previewScale(Vec2 pixel) {
+    float factor = dragGizmoScale(m_scale, pixel);
+    const SnapSetting snap = m_session->viewports().snap(ViewportTool::Scale);
+    if (snap.enabled && std::isfinite(factor)) {
+        factor = snapGizmoScale(factor, snap.step);
+    }
+    if (!std::isfinite(factor) || factor == m_factor) {
+        return {};
+    }
+    // Along each root's own axes, component-wise: the stored transform stays decomposable.
+    const Vec3 factors = gizmoScaleFactors(m_handle, factor);
+    std::vector<EntityPatch> patches;
+    patches.reserve(m_roots.size());
+    for (const Root& root : m_roots) {
+        const Vec3 scale = root.scale * factors;
+        if (!finite(root.scale) || !finite(scale)) {
+            return {}; // the whole frame, so the roots never scale apart: the last factor stays
+        }
+        Patch patch(typeOf<LocalTransform>());
+        patch.set(m_scalePath, OwnedValue::of(scale));
+        EntityPatch& entityPatch = patches.emplace_back(EntityPatch{.entity = root.entity});
+        entityPatch.changes.push_back(ComponentChange::makePatch(std::move(patch)));
+    }
+    if (Expected<void> applied = m_scope.apply(patches); !applied) {
+        return applied;
+    }
+    m_factor = factor;
+    return {};
+}
+
+Expected<void> GizmoDrag::previewRotate(Vec2 pixel) {
     float angle = dragGizmoRing(m_ring, pixel);
     const SnapSetting snap = m_session->viewports().snap(ViewportTool::Rotate);
     if (snap.enabled && std::isfinite(angle)) {
@@ -361,7 +477,7 @@ Expected<void> GizmoDrag::preview(Vec2 pixel) {
 
 void GizmoDrag::commit() {
     // Nothing changed (the last change applied is the identity): an Alt press leaves no copies behind.
-    if (m_delta == Vec3(0.0f) && wholeTurns(m_angle)) {
+    if (m_delta == Vec3(0.0f) && wholeTurns(m_angle) && m_factor == 1.0f) {
         m_scope.cancel();
         return;
     }

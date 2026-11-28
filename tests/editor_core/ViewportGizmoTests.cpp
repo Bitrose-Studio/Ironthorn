@@ -258,6 +258,48 @@ struct Fixture {
         return target;
     }
 
+    [[nodiscard]] Vec3 scaleOf(std::uint64_t n) const {
+        return session.document().world().get<const ith::LocalTransform>(entity(n))->value.scale;
+    }
+
+    // The window pixel a press grabs scale handle `handle` at, in the scale tool: the centre, an
+    // axis's cube, a plane square's centre.
+    [[nodiscard]] Vec2 scalePixel(GizmoHandle handle) {
+        const ith::GizmoLayout& layout = gizmo().scale.handles;
+        Vec2 pixel = layout.center;
+        if (const std::optional<std::size_t> axis = ith::gizmoAxisOf(handle)) {
+            pixel = layout.axisEnds[*axis];
+        } else if (const std::optional<std::size_t> plane = ith::gizmoPlaneOf(handle)) {
+            const std::array<Vec2, 4>& corners = layout.planes[*plane];
+            pixel = 0.25f * (corners[0] + corners[1] + corners[2] + corners[3]);
+        }
+        REQUIRE(ith::hitGizmoScale(gizmo().scale, pixel, ith::kGizmoGrabTolerance) == handle);
+        return state().imagePosition + pixel;
+    }
+
+    // The grab a press at window pixel `press` makes on scale handle `handle`.
+    [[nodiscard]] ith::GizmoScaleGrab scaleGrab(GizmoHandle handle, Vec2 press) {
+        const ith::ViewportGizmo shown = gizmo();
+        const std::optional<ith::GizmoScaleGrab> grab =
+            ith::grabGizmoScale(shown.scale, shown.frame, handle, press - state().imagePosition);
+        REQUIRE(grab.has_value());
+        return *grab;
+    }
+
+    // With the scale tool: presses on `handle`, then moves along its direction by the travel that
+    // gives `factor` (before the clamp and snapping), and updates; returns that pixel. The drag stays
+    // held.
+    Vec2 scaleBy(GizmoHandle handle, float factor, KeyModifiers modifiers = KeyModifiers::None) {
+        session.viewports().setTool(ViewportTool::Scale);
+        const Vec2 start = scalePixel(handle);
+        const ith::GizmoScaleGrab grab = scaleGrab(handle, start);
+        frame({press(start.x, start.y, modifiers)});
+        REQUIRE(viewports.gesture() == ViewportGesture::Gizmo);
+        const Vec2 target = start + grab.direction * ((factor - 1.0f) * grab.arrowPixels);
+        frame({moved(target.x, target.y)});
+        return target;
+    }
+
     ith::EditorSession session{types()};
     ith::Keymap keymap;
     ith::KeymapConsumer shortcuts{session, keymap};
@@ -288,10 +330,7 @@ TEST_SUITE("editor_core.viewport_gizmo") {
 
         CHECK(fixture.gizmo().tool == ViewportTool::Translate);
         CHECK_FALSE(fixture.gizmo().rotation.has_value());
-        SUBCASE("not with the scale tool") {
-            fixture.session.viewports().setTool(ViewportTool::Scale);
-            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
-        }
+        CHECK_FALSE(fixture.gizmo().scaling.has_value());
         SUBCASE("not in game view") {
             run(fixture.session, "ith.viewport.game_view");
             CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
@@ -452,14 +491,11 @@ TEST_SUITE("editor_core.viewport_gizmo") {
         CHECK(fixture.state().click.has_value());
     }
 
-    TEST_CASE("with another tool, in game view or during another interaction, a handle's place clicks") {
+    TEST_CASE("in game view or during another interaction, a handle's place clicks") {
         Fixture fixture;
         fixture.create(1, Vec3{0.0f});
         const Vec2 arrow = fixture.pixelOf(GizmoHandle::X);
 
-        SUBCASE("the scale tool") {
-            fixture.session.viewports().setTool(ViewportTool::Scale);
-        }
         SUBCASE("game view") {
             run(fixture.session, "ith.viewport.game_view");
         }
@@ -1197,6 +1233,448 @@ TEST_SUITE("editor_core.viewport_rotate") {
         fixture.session.document().setPlaying(false);
         run(fixture.session, "ith.edit.select_none");
         CHECK(ith::GizmoDrag::beginRotate(fixture.session, grab, false).error().code == "editor.selection.empty");
+        CHECK_FALSE(fixture.session.document().transactions().isOpen());
+    }
+}
+
+// The scale gizmo of a viewport (ADR-0055 rules 1, 2 and 10 to 16), through the same input stack: it
+// shows where the other gizmos do, always along the primary's own axes; a press on an axis, a plane
+// or the centre (the pivot) scales the selection, previewed once per frame, one "Scale" entry on the
+// release, undo exact; only each root's local scale changes, component-wise, under any parent, and
+// children follow; the factor never reaches zero and a mirrored scale stays mirrored; snapping; Esc,
+// focus loss, the Alt duplicate and releases that change nothing; the drag keeping its tool and
+// frame; beginScale's refusals and a non-finite root skipping the frame.
+TEST_SUITE("editor_core.viewport_scale") {
+    TEST_CASE("the scale tool shows its handles at the primary, always along its own axes; hidden as the others") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.5f, 0.0f, -0.5f}, std::nullopt, kQuarterTurn);
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        REQUIRE(fixture.session.viewports().gizmoSpace() == ith::GizmoSpace::World);
+        const ith::ViewportGizmo gizmo = fixture.gizmo();
+        CHECK(gizmo.tool == ViewportTool::Scale);
+        CHECK(same(gizmo.frame.origin, Vec3{0.5f, 0.0f, -0.5f}));
+        // The primary's axes, though the space is World: local X is world -Z.
+        CHECK(same(gizmo.frame.axes[0], Vec3{0.0f, 0.0f, -1.0f}));
+        CHECK(same(gizmo.frame.axes[2], ith::kWorldRight));
+        const std::optional<ith::GizmoScaleLayout> expected = ith::layoutGizmoScale(
+            fixture.state().camera, fixture.state().imageSize, gizmo.frame, ith::kGizmoArrowLength);
+        REQUIRE(expected.has_value());
+        CHECK(gizmo.scale.handles.axisEnds == expected->handles.axisEnds);
+        CHECK(gizmo.scale.handles.planes == expected->handles.planes);
+        CHECK(gizmo.scale.centerHalfPixels == doctest::Approx(ith::kGizmoCenterHalfSize));
+        CHECK_FALSE(gizmo.scaling.has_value());
+        CHECK_FALSE(gizmo.rotation.has_value());
+        // At display scale 2 the axes are 200 pixels long and the squares twice as large.
+        const std::optional<ith::ViewportGizmo> two = ith::viewportGizmo(fixture.session, fixture.state(), 2.0f);
+        REQUIRE(two.has_value());
+        CHECK(two->scale.arrowPixels == doctest::Approx(200.0f));
+        CHECK(two->scale.cubeHalfPixels == doctest::Approx(2.0f * ith::kGizmoCubeHalfSize));
+        // The local space changes nothing.
+        run(fixture.session, "ith.viewport.toggle_gizmo_space");
+        CHECK(fixture.gizmo().frame.axes == gizmo.frame.axes);
+
+        SUBCASE("not while playing") {
+            fixture.session.document().setPlaying(true);
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.session.document().setPlaying(false);
+        }
+        SUBCASE("not in game view") {
+            run(fixture.session, "ith.viewport.game_view");
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+        }
+        SUBCASE("not while a level opens") {
+            fixture.session.document().setOpening(true);
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.session.document().setOpening(false);
+        }
+        SUBCASE("not on an image without area, or with an empty selection") {
+            fixture.state().imageSize = Vec2{0.0f};
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.state().imageSize = Vec2{400.0f, 300.0f};
+            run(fixture.session, "ith.edit.select_none");
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+        }
+        SUBCASE("not during another interaction, where the pivot clicks") {
+            const Vec2 pivot = fixture.scalePixel(GizmoHandle::Center);
+            ith::TransactionScope other = fixture.session.document().transactions().begin("Set Property");
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.frame({press(pivot.x, pivot.y)});
+            CHECK(fixture.viewports.gesture() == ViewportGesture::Click);
+            fixture.frame({release(pivot.x, pivot.y)});
+            CHECK(fixture.state().click.has_value());
+            other.cancel();
+        }
+    }
+
+    TEST_CASE("a primary with a zero or tiny scale of its own keeps its own axes, mirrored ones included") {
+        Fixture fixture;
+        Vec3 scale{0.0f, 1.0f, 1.0f};
+        Vec3 axisX{0.0f, 0.0f, -1.0f}; // local X after the quarter turn
+        Vec3 axisZ = ith::kWorldRight;
+        SUBCASE("zero on X") {}
+        SUBCASE("zero in every axis") {
+            scale = Vec3{0.0f};
+        }
+        SUBCASE("tiny") {
+            scale = Vec3{1e-20f};
+        }
+        SUBCASE("mirrored in X, zero in Y") {
+            scale = Vec3{-1.0f, 0.0f, 1.0f};
+            axisX = -axisX;
+        }
+        fixture.create(1, Vec3{0.0f}, std::nullopt, kQuarterTurn, scale);
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        const ith::GizmoFrame frame = fixture.gizmo().frame;
+        CHECK(same(frame.axes[0], axisX));
+        CHECK(same(frame.axes[1], ith::kWorldUp));
+        CHECK(same(frame.axes[2], axisZ));
+        // Under a rotated parent the parent's turn adds to it.
+        fixture.create(2, Vec3{0.0f}, std::nullopt, kQuarterTurn);
+        fixture.create(3, Vec3{0.0f}, 2, kQuarterTurn, Vec3{0.0f});
+        CHECK(same(fixture.gizmo().frame.axes[0], Vec3{-1.0f, 0.0f, 0.0f}));
+        // And the drag works there: Z of entity 1 is still draggable.
+        fixture.select({1});
+        const Vec2 target = fixture.scaleBy(GizmoHandle::Z, 2.0f);
+        CHECK(same(fixture.scaleOf(1), Vec3{scale.x, scale.y, scale.z * 2.0f}));
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("an axis drag scales along it: previewed each frame, one Scale entry, undo exact") {
+        Fixture fixture;
+        const ith::Quat start = about(25.0f, Vec3{1.0f, 1.0f, 0.0f});
+        fixture.create(1, Vec3{0.0f, 0.5f, 0.0f}, std::nullopt, start, Vec3{1.0f, 2.0f, 3.0f});
+        const Vec3 pressedScale = fixture.scaleOf(1);
+        const Vec3 pressedTranslation = fixture.translationOf(1);
+        const ith::Quat pressedRotation = fixture.rotationOf(1);
+        const std::size_t entries = fixture.undoEntries();
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        const Vec2 cube = fixture.scalePixel(GizmoHandle::X);
+        const ith::GizmoScaleGrab grab = fixture.scaleGrab(GizmoHandle::X, cube);
+        fixture.events({press(cube.x, cube.y)});
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::X);
+        REQUIRE(fixture.state().gizmoScale.has_value());
+        CHECK(fixture.state().gizmoScale->handle == GizmoHandle::X);
+        CHECK_FALSE(fixture.state().gizmoRing.has_value());
+        CHECK(fixture.state().gizmoFactor == 1.0f);
+        CHECK(same(fixture.state().gizmoPointer, cube - fixture.state().imagePosition)); // the press at first
+        CHECK(fixture.session.document().transactions().isOpen());
+
+        // Previewed by update(), once per frame: one arrow length along the axis doubles it.
+        const Vec2 target = cube + grab.direction * grab.arrowPixels;
+        fixture.events({moved(target.x, target.y)});
+        CHECK(fixture.scaleOf(1) == pressedScale);
+        static_cast<void>(fixture.viewports.update(1.0f / 60.0f));
+        CHECK(same(fixture.scaleOf(1), Vec3{2.0f, 2.0f, 3.0f}));
+        // Only the scale: it scales about its own origin, and its rotation stays exactly.
+        CHECK(fixture.translationOf(1) == pressedTranslation);
+        CHECK(fixture.rotationOf(1) == pressedRotation);
+        CHECK(fixture.state().gizmoFactor == doctest::Approx(2.0f));
+        CHECK(same(fixture.state().gizmoPointer, target - fixture.state().imagePosition));
+        const ith::ViewportGizmo held = fixture.gizmo();
+        CHECK(held.tool == ViewportTool::Scale);
+        REQUIRE(held.scaling.has_value());
+        CHECK(held.scaling->handle == GizmoHandle::X);
+        CHECK(held.scaling->factor == doctest::Approx(2.0f));
+        CHECK(same(held.scaling->pointer, target - fixture.state().imagePosition));
+
+        fixture.events({release(target.x, target.y)});
+        CHECK_FALSE(fixture.viewports.holdsDrag());
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoScale.has_value());
+        CHECK(fixture.state().gizmoFactor == 1.0f);
+        CHECK(same(fixture.state().gizmoPointer, Vec2{0.0f}));
+        CHECK_FALSE(fixture.gizmo().scaling.has_value());
+        CHECK_FALSE(fixture.state().click.has_value());
+        REQUIRE(fixture.undoEntries() == entries + 1);
+        CHECK(fixture.session.document().history().entries().back().name == "Scale");
+
+        run(fixture.session, "ith.edit.undo");
+        CHECK(fixture.scaleOf(1) == pressedScale);
+        run(fixture.session, "ith.edit.redo");
+        CHECK(same(fixture.scaleOf(1), Vec3{2.0f, 2.0f, 3.0f}));
+    }
+
+    TEST_CASE("a plane drag scales its two axes, the centre all three; the pivot is the centre handle") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, ith::Transform{}.rotation, Vec3{1.0f, 2.0f, 3.0f});
+        const std::size_t entries = fixture.undoEntries();
+        Vec2 target{0.0f};
+        Vec3 expected{0.0f};
+        SUBCASE("the XZ plane") {
+            target = fixture.scaleBy(GizmoHandle::XZ, 1.5f);
+            expected = Vec3{1.5f, 2.0f, 4.5f};
+        }
+        SUBCASE("the YZ plane") {
+            target = fixture.scaleBy(GizmoHandle::YZ, 2.0f);
+            expected = Vec3{1.0f, 4.0f, 6.0f};
+        }
+        SUBCASE("the centre, at the pivot: no click") {
+            target = fixture.scaleBy(GizmoHandle::Center, 0.5f);
+            expected = Vec3{0.5f, 1.0f, 1.5f};
+        }
+        CHECK(same(fixture.scaleOf(1), expected));
+        fixture.frame({release(target.x, target.y)});
+        CHECK_FALSE(fixture.state().click.has_value());
+        REQUIRE(fixture.undoEntries() == entries + 1);
+        CHECK(fixture.session.document().history().entries().back().name == "Scale");
+        CHECK(same(fixture.translationOf(1), Vec3{0.0f}));
+    }
+
+    TEST_CASE("every selected root scales about its own origin; children follow, translations unchanged") {
+        Fixture fixture;
+        fixture.create(1, Vec3{1.0f, 0.0f, 0.0f});
+        fixture.create(3, Vec3{0.0f, 1.0f, 0.0f}, 1);
+        fixture.create(2, Vec3{0.0f, 0.0f, 2.0f});
+        fixture.select({3, 1, 2}); // 3 is a child of 1: it is no root; the primary, the pivot, is 2
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.scaleBy(GizmoHandle::Center, 2.0f);
+        fixture.frame({release(target.x, target.y)});
+        CHECK(same(fixture.scaleOf(1), Vec3{2.0f}));
+        CHECK(same(fixture.scaleOf(2), Vec3{2.0f}));
+        CHECK(fixture.scaleOf(3) == Vec3{1.0f});
+        CHECK(fixture.translationOf(1) == Vec3{1.0f, 0.0f, 0.0f});
+        CHECK(fixture.translationOf(2) == Vec3{0.0f, 0.0f, 2.0f});
+        CHECK(fixture.translationOf(3) == Vec3{0.0f, 1.0f, 0.0f});
+        // The child follows its parent's scale in the world.
+        CHECK(same(fixture.worldPositionOf(3), Vec3{1.0f, 2.0f, 0.0f}));
+        CHECK(fixture.undoEntries() == entries + 1);
+    }
+
+    TEST_CASE("under rotated, non-uniform, mirrored, tiny and collapsed parents only the local scale changes") {
+        Fixture fixture;
+        ith::Quat parentRotation = kQuarterTurn;
+        Vec3 parentScale{1.0f, 2.0f, 1.0f};
+        SUBCASE("rotated, scaled non-uniformly") {}
+        SUBCASE("mirrored in z") {
+            parentRotation = ith::Transform{}.rotation;
+            parentScale = Vec3{1.0f, 1.0f, -1.0f};
+        }
+        SUBCASE("rotated, scaled 1e-11") {
+            parentScale = Vec3{1e-11f};
+        }
+        SUBCASE("collapsed: a zero scale, which translate and rotate skip") {
+            parentScale = Vec3{1.0f, 0.0f, 1.0f};
+        }
+        fixture.create(1, Vec3{0.5f, 0.0f, 0.0f}, std::nullopt, parentRotation, parentScale);
+        const ith::Quat rotation = about(35.0f, Vec3{0.0f, 0.0f, 1.0f});
+        fixture.create(2, Vec3{0.25f, 0.0f, 0.0f}, 1, rotation, Vec3{1.0f, 2.0f, 3.0f});
+        fixture.create(3, Vec3{0.0f, 0.0f, 0.5f}); // the primary: the pivot
+        fixture.select({2, 3});
+        const Vec3 translation = fixture.translationOf(2);
+        const ith::Quat pressedRotation = fixture.rotationOf(2);
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        const ith::GizmoScaleGrab grab =
+            fixture.scaleGrab(GizmoHandle::Center, fixture.scalePixel(GizmoHandle::Center));
+        ith::Expected<ith::GizmoDrag> drag = ith::GizmoDrag::beginScale(fixture.session, grab, false);
+        REQUIRE(drag.hasValue());
+        CHECK(drag->tool() == ViewportTool::Scale);
+        CHECK(drag->handle() == GizmoHandle::Center);
+        CHECK(drag->moved() == 2);
+        REQUIRE(drag->preview(grab.pixel + grab.direction * grab.arrowPixels).hasValue());
+        CHECK(drag->factor() == doctest::Approx(2.0f));
+        CHECK(same(fixture.scaleOf(2), Vec3{2.0f, 4.0f, 6.0f}));
+        CHECK(same(fixture.scaleOf(3), Vec3{2.0f}));
+        CHECK(fixture.translationOf(2) == translation);
+        CHECK(fixture.rotationOf(2) == pressedRotation);
+        drag->commit();
+        CHECK(fixture.session.document().history().entries().back().name == "Scale");
+    }
+
+    TEST_CASE("the factor never reaches zero: one step with snapping, the minimum without; mirrors stay") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, ith::Transform{}.rotation, Vec3{-1.0f, 1.0f, 2.0f});
+        // Dragged far past the pivot along a mirrored X: one step (0.25), the sign kept.
+        Vec2 target = fixture.scaleBy(GizmoHandle::X, -20.0f);
+        CHECK(fixture.state().gizmoFactor == doctest::Approx(0.25f));
+        CHECK(same(fixture.scaleOf(1), Vec3{-0.25f, 1.0f, 2.0f}));
+        fixture.frame({release(target.x, target.y)});
+        run(fixture.session, "ith.edit.undo");
+        CHECK(fixture.scaleOf(1) == Vec3{-1.0f, 1.0f, 2.0f});
+
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "scale", "enabled": false})");
+        target = fixture.scaleBy(GizmoHandle::Z, -20.0f);
+        CHECK(fixture.state().gizmoFactor == ith::kGizmoMinScaleFactor);
+        CHECK(same(fixture.scaleOf(1), Vec3{-1.0f, 1.0f, 2.0f * ith::kGizmoMinScaleFactor}, 1e-6f));
+        fixture.frame({release(target.x, target.y)});
+        CHECK(fixture.scaleOf(1).z > 0.0f);
+    }
+
+    TEST_CASE("snapping rounds the factor to the scale step; the other tools' settings don't count") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        Vec2 target = fixture.scaleBy(GizmoHandle::X, 1.4f);
+        CHECK(same(fixture.scaleOf(1), Vec3{1.5f, 1.0f, 1.0f})); // the 0.25 default
+        fixture.frame({release(target.x, target.y)});
+        run(fixture.session, "ith.edit.undo");
+
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "scale", "step": 0.1})");
+        run(fixture.session, "ith.viewport.set_snap", R"({"enabled": false})");                   // translate's
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "enabled": false})"); // rotate's
+        target = fixture.scaleBy(GizmoHandle::X, 1.37f);
+        CHECK(same(fixture.scaleOf(1), Vec3{1.4f, 1.0f, 1.0f}));
+        fixture.frame({release(target.x, target.y)});
+        run(fixture.session, "ith.edit.undo");
+
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "scale", "enabled": false})");
+        target = fixture.scaleBy(GizmoHandle::X, 1.37f);
+        CHECK(same(fixture.scaleOf(1), Vec3{1.37f, 1.0f, 1.0f}));
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("Esc cancels a scale drag: the scale is restored and nothing scales until the release") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.scaleBy(GizmoHandle::Y, 2.0f);
+        CHECK(same(fixture.scaleOf(1), Vec3{1.0f, 2.0f, 1.0f}));
+        fixture.frame({key(Key::Escape)});
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoScale.has_value());
+        CHECK(fixture.state().gizmoFactor == 1.0f);
+        CHECK_FALSE(fixture.gizmo().scaling.has_value());
+        CHECK(fixture.viewports.holdsDrag());
+        fixture.frame({moved(target.x + 40.0f, target.y - 40.0f)});
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        fixture.frame({release(target.x + 40.0f, target.y - 40.0f)});
+        CHECK(fixture.undoEntries() == entries);
+        CHECK_FALSE(fixture.state().click.has_value());
+    }
+
+    TEST_CASE("losing focus cancels a scale drag") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        static_cast<void>(fixture.scaleBy(GizmoHandle::Center, 2.0f));
+        fixture.viewports.focusLost();
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoScale.has_value());
+        fixture.frame({Event{.type = EventType::WindowFocusLost}});
+        CHECK_FALSE(fixture.viewports.holdsDrag());
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        CHECK(fixture.undoEntries() == entries);
+    }
+
+    TEST_CASE("Alt at the press duplicates the selection and scales the copies, in one Scale entry") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.scaleBy(GizmoHandle::X, 2.0f, KeyModifiers::Alt);
+        fixture.frame({release(target.x, target.y)});
+        const std::vector<ith::Uuid> copies = fixture.session.document().selection().entities();
+        REQUIRE(copies.size() == 1);
+        CHECK(copies[0] != idOf(1));
+        const ith::World& world = fixture.session.document().world();
+        CHECK(world.entityCount() == 2);
+        CHECK(same(world.get<const ith::LocalTransform>(world.findByStableId(copies[0]))->value.scale,
+                   Vec3{2.0f, 1.0f, 1.0f}));
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        REQUIRE(fixture.undoEntries() == entries + 1);
+        CHECK(fixture.session.document().history().entries().back().name == "Scale");
+        run(fixture.session, "ith.edit.undo");
+        CHECK(fixture.session.document().world().entityCount() == 1);
+    }
+
+    TEST_CASE("a press and release on a handle, or a drag back to the start, records nothing") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+
+        SUBCASE("on the pivot without a move: no click either") {
+            const Vec2 pivot = fixture.scalePixel(GizmoHandle::Center);
+            fixture.frame({press(pivot.x, pivot.y)});
+            CHECK(fixture.viewports.gesture() == ViewportGesture::Gizmo);
+            fixture.frame({release(pivot.x, pivot.y)});
+        }
+        SUBCASE("without a move, with Alt: no copy") {
+            const Vec2 cube = fixture.scalePixel(GizmoHandle::X);
+            fixture.frame({press(cube.x, cube.y, KeyModifiers::Alt)});
+            CHECK(fixture.session.document().world().entityCount() == 2);
+            fixture.frame({release(cube.x, cube.y)});
+            CHECK(fixture.session.document().world().entityCount() == 1);
+        }
+        SUBCASE("there and back") {
+            const Vec2 cube = fixture.scalePixel(GizmoHandle::X);
+            static_cast<void>(fixture.scaleBy(GizmoHandle::X, 2.0f));
+            fixture.frame({moved(cube.x, cube.y), release(cube.x, cube.y)});
+        }
+        SUBCASE("a small move that snaps back to 1") {
+            const Vec2 target = fixture.scaleBy(GizmoHandle::X, 1.1f);
+            CHECK(fixture.state().gizmoFactor == 1.0f);
+            fixture.frame({release(target.x, target.y)});
+        }
+        CHECK(fixture.undoEntries() == entries);
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        CHECK_FALSE(fixture.state().click.has_value());
+        CHECK_FALSE(fixture.session.document().transactions().isOpen());
+    }
+
+    TEST_CASE("a scale drag keeps its tool and its frame when they change during it") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, kQuarterTurn);
+        const Vec2 target = fixture.scaleBy(GizmoHandle::X, 2.0f);
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        fixture.session.viewports().setGizmoSpace(ith::GizmoSpace::Local); // the store: commands wait for the drag
+        const ith::ViewportGizmo drawn = fixture.gizmo();
+        CHECK(drawn.tool == ViewportTool::Scale);
+        CHECK(same(drawn.frame.axes[0], Vec3{0.0f, 0.0f, -1.0f}));
+        REQUIRE(drawn.scaling.has_value());
+        CHECK(drawn.scaling->handle == GizmoHandle::X);
+        fixture.frame({moved(target.x + 0.25f, target.y), release(target.x + 0.25f, target.y)});
+        CHECK(same(fixture.scaleOf(1), Vec3{2.0f, 1.0f, 1.0f}));
+        // Released, the store's tool counts again.
+        CHECK(fixture.gizmo().tool == ViewportTool::Rotate);
+        CHECK(fixture.session.document().history().entries().back().name == "Scale");
+    }
+
+    TEST_CASE("a non-finite root skips the whole scale frame, so the roots never scale apart") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        fixture.create(2, Vec3{0.0f, 0.0f, -1.0f});
+        SUBCASE("a root whose scale is NaN") {
+            fixture.session.document().mutableWorld().get<ith::LocalTransform>(fixture.entity(2))->value.scale.y =
+                std::numeric_limits<float>::quiet_NaN();
+        }
+        SUBCASE("a root whose scale overflows") {
+            fixture.session.document().mutableWorld().get<ith::LocalTransform>(fixture.entity(2))->value.scale.x =
+                std::numeric_limits<float>::max();
+        }
+        fixture.select({2, 1});
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        const ith::GizmoScaleGrab grab =
+            fixture.scaleGrab(GizmoHandle::Center, fixture.scalePixel(GizmoHandle::Center));
+        ith::Expected<ith::GizmoDrag> drag = ith::GizmoDrag::beginScale(fixture.session, grab, false);
+        REQUIRE(drag.hasValue());
+        CHECK(drag->moved() == 2);
+        REQUIRE(drag->preview(grab.pixel + grab.direction * grab.arrowPixels).hasValue());
+        CHECK(fixture.scaleOf(1) == Vec3{1.0f});
+        CHECK(drag->factor() == 1.0f);
+        drag->commit(); // nothing changed: cancelled
+        CHECK_FALSE(fixture.session.document().transactions().isOpen());
+    }
+
+    TEST_CASE("beginScale refuses a grab that names no handle, and refuses as begin does") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        fixture.session.viewports().setTool(ViewportTool::Scale);
+        const ith::GizmoScaleGrab grab =
+            fixture.scaleGrab(GizmoHandle::Center, fixture.scalePixel(GizmoHandle::Center));
+        CHECK(ith::GizmoDrag::beginScale(fixture.session, ith::GizmoScaleGrab{}, false).error().code ==
+              "editor.gizmo.no_grab");
+        {
+            ith::TransactionScope other = fixture.session.document().transactions().begin("Other");
+            CHECK(ith::GizmoDrag::beginScale(fixture.session, grab, false).error().code ==
+                  "editor.command.interaction_open");
+        }
+        fixture.session.document().setPlaying(true);
+        CHECK(ith::GizmoDrag::beginScale(fixture.session, grab, false).error().code == "editor.command.playing");
+        fixture.session.document().setPlaying(false);
+        fixture.session.document().setOpening(true);
+        CHECK(ith::GizmoDrag::beginScale(fixture.session, grab, false).error().code == "editor.document.busy");
+        fixture.session.document().setOpening(false);
+        run(fixture.session, "ith.edit.select_none");
+        CHECK(ith::GizmoDrag::beginScale(fixture.session, grab, false).error().code == "editor.selection.empty");
         CHECK_FALSE(fixture.session.document().transactions().isOpen());
     }
 }

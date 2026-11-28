@@ -1,6 +1,6 @@
 #pragma once
 
-// The gizmo of a viewport, from the session (ADR-0042 rules 24 to 26; ADR-0055 rules 1 to 9): whether
+// The gizmo of a viewport, from the session (ADR-0042 rules 24 to 26; ADR-0055 rules 1 to 16): whether
 // it shows, where, which tool's handles, and its drag as one transaction with a live preview
 // (ADR-0037 rule 6, the Details pattern). The math is Gizmo.h's; the drawing is the editor UI's.
 //
@@ -13,13 +13,20 @@
 //               session, handle, gizmo->frame, ith::pickRay(state.camera, state.imageSize, pixel), /*duplicate=*/alt);
 //           drag->preview(ray);   // whenever the pointer moved
 //           drag->commit();       // on the release: one undo entry, "Translate"
-//       } else {
+//       } else if (gizmo->tool == ith::ViewportTool::Rotate) {
 //           const ith::GizmoHandle ring = ith::hitGizmoRings(gizmo->rings, pixel, tolerance);
 //           const std::optional<ith::GizmoRingGrab> grab =
 //               ith::grabGizmoRing(state.camera, state.imageSize, gizmo->frame, gizmo->rings, ring, pixel);
 //           ith::Expected<ith::GizmoDrag> drag = ith::GizmoDrag::beginRotate(session, *grab, alt);
 //           drag->preview(pointerPixel); // whenever the pointer moved
 //           drag->commit();              // one undo entry, "Rotate"
+//       } else {
+//           const ith::GizmoHandle cube = ith::hitGizmoScale(gizmo->scale, pixel, tolerance);
+//           const std::optional<ith::GizmoScaleGrab> grab =
+//               ith::grabGizmoScale(gizmo->scale, gizmo->frame, cube, pixel);
+//           ith::Expected<ith::GizmoDrag> drag = ith::GizmoDrag::beginScale(session, *grab, alt);
+//           drag->preview(pointerPixel); // whenever the pointer moved
+//           drag->commit();              // one undo entry, "Scale"
 //       }
 //   }
 //
@@ -63,38 +70,59 @@ struct ViewportGizmoRotation {
     Vec2 pointer{0.0f};
 };
 
+// What a scale drag held in a viewport draws (ADR-0055 rule 16): the dragged handle in the theme's
+// gizmoHovered, and the factor next to the pointer.
+struct ViewportGizmoScaling {
+    // The dragged handle: an axis, a plane or Center.
+    GizmoHandle handle = GizmoHandle::None;
+    // The factor last applied (1 at the press), snapped when scale snapping is on; at least
+    // kGizmoMinScaleFactor.
+    float factor = 1.0f;
+    // The pointer the drag last previewed at, in image pixels (ViewportState::gizmoPointer): the
+    // factor is drawn next to it. It can lie outside the image.
+    Vec2 pointer{0.0f};
+};
+
 // The gizmo a viewport shows: the tool's handles at its frame on the image.
 struct ViewportGizmo {
-    // Translate or Rotate (the Scale tool shows no gizmo yet).
+    // Translate, Rotate or Scale.
     ViewportTool tool = ViewportTool::Translate;
     GizmoFrame frame;
-    // The translate gizmo's arrows and planes; default (all hidden) for Rotate.
+    // The translate gizmo's arrows and planes; default (all hidden) for the other tools.
     GizmoLayout layout;
-    // The rotate gizmo's rings; default (all Hidden) for Translate.
+    // The rotate gizmo's rings; default (all Hidden) for the other tools.
     GizmoRingLayout rings;
+    // The scale gizmo's axes, cubes, planes and centre; default (all hidden, sizes 0) for the other
+    // tools.
+    GizmoScaleLayout scale;
     // While a rotate drag is held in this viewport (ViewportState::gizmoDrag and gizmoRing): what it
     // draws. std::nullopt otherwise, and after Esc.
     std::optional<ViewportGizmoRotation> rotation;
+    // While a scale drag is held in this viewport (ViewportState::gizmoDrag and gizmoScale): what it
+    // draws. std::nullopt otherwise, and after Esc.
+    std::optional<ViewportGizmoScaling> scaling;
 };
 
 // The gizmo of the viewport `state` at `displayScale` (the window's display scale: arrows and ring
-// radii are kGizmoArrowLength times it in pixels), or std::nullopt when none shows: the tool is
-// Scale, the viewport is in game view, its image has no area, the level is playing or being opened,
+// radii are kGizmoArrowLength times it in pixels), or std::nullopt when none shows: the viewport is
+// in game view, its image has no area, the level is playing or being opened,
 // nothing is selected, the primary selected entity isn't live, the primary is not in front of the
 // camera, or another interaction's transaction is open (a Details field being typed into: a drag
 // would be refused, so no handle is offered; a gizmo drag's own transaction, while any
 // ViewportState::gizmoDrag names a handle, keeps it shown).
 // The gizmo sits at the primary's world position (World::worldMatrixOf, so it follows a drag at
-// once), with the world's axes or the primary's rotation (Viewports::gizmoSpace()), and has the
-// current tool's handles (layoutGizmo or layoutGizmoRings). While a rotate drag is held in the
-// viewport (ViewportState::gizmoRing), it is the rotate gizmo at the drag's frame from the press,
-// whatever the tool and the space are now, as the drag itself keeps them. The camera and the image
-// are the state's: what the panel last reported.
+// once), with the world's axes or the primary's rotation (Viewports::gizmoSpace(); the Scale tool
+// always takes the primary's own axes, ADR-0055 rule 13, which a zero or tiny scale of the primary
+// keeps; a parent that collapses a direction gives the world's), and has the current tool's handles
+// (layoutGizmo, layoutGizmoRings or layoutGizmoScale). While a rotate or scale drag is held in the
+// viewport (ViewportState::gizmoRing or gizmoScale), it is that tool's gizmo at the drag's frame from
+// the press, whatever the tool and the space are now, as the drag itself keeps them. The camera and
+// the image are the state's: what the panel last reported.
 [[nodiscard]] std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const ViewportState& state,
                                                          float displayScale);
 
-// One gizmo drag: one transaction named "Translate" or "Rotate", by the tool it began with, from the
-// press to the release. Changing the tool or the gizmo space during it changes nothing: the drag
+// One gizmo drag: one transaction named "Translate", "Rotate" or "Scale", by the tool it began with,
+// from the press to the release. Changing the tool or the gizmo space during it changes nothing: the drag
 // keeps its tool and its frame from the press.
 class GizmoDrag {
 public:
@@ -120,6 +148,13 @@ public:
     [[nodiscard]] static Expected<GizmoDrag> beginRotate(EditorSession& session, const GizmoRingGrab& grab,
                                                          bool duplicate);
 
+    // Starts a scale drag from `grab` (grabGizmoScale at the press): opens the "Scale" transaction,
+    // with `duplicate` as begin(), and fails as beginRotate() does ("editor.gizmo.no_grab": `grab`
+    // names no handle). Its roots are every selected root with a LocalTransform, whatever its parent:
+    // a scale drag writes only the local scale, so a parent that collapses a direction skips nothing.
+    [[nodiscard]] static Expected<GizmoDrag> beginScale(EditorSession& session, const GizmoScaleGrab& grab,
+                                                        bool duplicate);
+
     GizmoDrag(const GizmoDrag&) = delete;
     GizmoDrag& operator=(const GizmoDrag&) = delete;
     GizmoDrag(GizmoDrag&&) noexcept = default;
@@ -139,7 +174,9 @@ public:
     // (asserted): the drag is a translate drag; otherwise nothing happens.
     Expected<void> preview(const Ray& ray);
 
-    // A rotate drag's preview, for the pointer at image pixel `pixel`. The angle is dragGizmoRing's,
+    // A rotate or scale drag's preview, for the pointer at image pixel `pixel`.
+    //
+    // Rotate: the angle is dragGizmoRing's,
     // rounded to the rotate step when the Viewports store's rotate snapping is on (read now); Q is
     // that angle about the grabbed ring's world axis. Every root turns about the pivot (the
     // primary's position at the press): its world position p at the press becomes
@@ -150,14 +187,25 @@ public:
     // tiny ones included, and the closest rotation under one with a non-uniform scale. Both values
     // come from the press, so nothing drifts. An angle equal to the last applied one applies nothing; when any
     // root's new translation or rotation is not finite, the whole frame is skipped. Otherwise as the
-    // translate preview. Precondition (asserted): the drag is a rotate drag; otherwise nothing
-    // happens.
+    // translate preview.
+    //
+    // Scale: the factor is dragGizmoScale's (at least kGizmoMinScaleFactor), rounded by
+    // snapGizmoScale to the scale step when the Viewports store's scale snapping is on (read now).
+    // Each root's LocalTransform.scale becomes its scale at the press times gizmoScaleFactors(handle,
+    // factor), component-wise: along the root's own axes, whatever the gizmo space, so the stored
+    // transform stays decomposable and no sign changes; translations and rotations are untouched (each
+    // root scales about its own origin) and children follow. A factor equal to the last applied one
+    // applies nothing; when any root's scale, at the press or scaled, is not finite, the whole frame
+    // is skipped. Otherwise as the translate preview.
+    //
+    // Precondition (asserted): the drag is a rotate or scale drag; otherwise nothing happens.
     Expected<void> preview(Vec2 pixel);
 
     // Ends the drag: one undo entry for everything previewed. When the change applied last is the
-    // identity (delta zero; an angle of zero or a whole number of turns, within about 1e-4 radians:
-    // a press and release without a move, nothing that can move, a drag back to the start or once
-    // around) it cancels instead, so an Alt press leaves no copies and no entry. Nothing after Esc.
+    // identity (delta zero; an angle of zero or a whole number of turns, within about 1e-4 radians;
+    // a factor of exactly 1: a press and release without a move, nothing that can move, a drag back
+    // to the start or once around) it cancels instead, so an Alt press leaves no copies and no entry.
+    // Nothing after Esc.
     void commit();
 
     // Ends the drag and puts everything back, the duplicates removed.
@@ -166,10 +214,11 @@ public:
     // True until commit(), cancel() or Esc.
     [[nodiscard]] bool active() const noexcept { return m_scope.active(); }
 
-    // The tool the drag began with: Translate (begin) or Rotate (beginRotate).
+    // The tool the drag began with: Translate (begin), Rotate (beginRotate) or Scale (beginScale).
     [[nodiscard]] ViewportTool tool() const noexcept { return m_tool; }
 
-    // The grabbed handle: an arrow or a plane for Translate, a ring for Rotate.
+    // The grabbed handle: an arrow or a plane for Translate, a ring for Rotate, an axis, a plane or
+    // Center for Scale.
     [[nodiscard]] GizmoHandle handle() const noexcept { return m_handle; }
 
     // A translate drag's world-space translation last applied; zero at first.
@@ -179,15 +228,20 @@ public:
     // that value after the drag ends, Esc included, though Esc put the world back.
     [[nodiscard]] float angle() const noexcept { return m_angle; }
 
+    // A scale drag's factor last applied; 1 at first. It keeps that value after the drag ends, Esc
+    // included, though Esc put the world back.
+    [[nodiscard]] float factor() const noexcept { return m_factor; }
+
     // How many entities the drag moves (the selected roots).
     [[nodiscard]] std::size_t moved() const noexcept { return m_roots.size(); }
 
 private:
     struct Root {
         Entity entity;
-        // The local translation and rotation at the press.
+        // The local translation, rotation and scale at the press.
         Vec3 translation{0.0f};
         Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+        Vec3 scale{1.0f};
         // The world position at the press.
         Vec3 position{0.0f};
         // World-space directions to the parent's space: the inverse of the parent's world matrix's
@@ -198,19 +252,24 @@ private:
     };
 
     // The checks, the transaction named after `tool`, the Alt duplicate and the roots, shared by
-    // begin() and beginRotate(); `grabbed` is whether the press grabbed a handle.
+    // begin(), beginRotate() and beginScale(); `grabbed` is whether the press grabbed a handle.
     struct Opened;
     [[nodiscard]] static Expected<Opened> open(EditorSession& session, ViewportTool tool, bool grabbed, bool duplicate);
 
     GizmoDrag(EditorSession& session, ViewportTool tool, GizmoHandle handle, Opened opened);
 
+    // preview(Vec2)'s two halves, by the drag's tool.
+    Expected<void> previewRotate(Vec2 pixel);
+    Expected<void> previewScale(Vec2 pixel);
+
     EditorSession* m_session;
     ViewportTool m_tool;
     GizmoHandle m_handle;
     TransactionScope m_scope;
-    // LocalTransform's "value.translation" and "value.rotation".
+    // LocalTransform's "value.translation", "value.rotation" and "value.scale".
     PropertyPath m_translation;
     PropertyPath m_rotation;
+    PropertyPath m_scalePath;
     std::vector<Root> m_roots;
     // A translate drag's grab and the delta last applied.
     GizmoGrab m_grab;
@@ -218,6 +277,9 @@ private:
     // A rotate drag's grab and the angle last applied.
     GizmoRingGrab m_ring;
     float m_angle = 0.0f;
+    // A scale drag's grab and the factor last applied.
+    GizmoScaleGrab m_scale;
+    float m_factor = 1.0f;
 };
 
 } // namespace ith

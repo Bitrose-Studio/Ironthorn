@@ -156,20 +156,27 @@ struct ViewportState {
     // a click's release (a newer click replaces it), and the panel takes it in its next render, reads
     // the entity under it back from the GPU and selects it (ADR-0042 rules 21 and 22).
     std::optional<ViewportClick> click;
-    // The gizmo handle (an arrow, a plane or a ring, by the drag's tool) that a drag started in this
-    // viewport holds, so the panel highlights it; None without one. The viewport consumer sets it at
-    // the press and clears it when the drag ends or Esc cancels it (ADR-0042 rule 25).
+    // The gizmo handle (an arrow, a plane, a ring or the scale centre, by the drag's tool) that a drag
+    // started in this viewport holds, so the panel highlights it; None without one. The viewport
+    // consumer sets it at the press and clears it when the drag ends or Esc cancels it (ADR-0042 rule
+    // 25).
     GizmoHandle gizmoDrag = GizmoHandle::None;
-    // For a rotate drag held in this viewport: its grab at the press, the angle it last applied, in
-    // radians (signed, unbounded), and the pointer it last previewed at, in window pixels from the
-    // image's top-left corner (the press at first; outside the image once the pointer has left it),
-    // from which viewportGizmo() gives the swept arc, the angle and where the panel draws the angle
-    // (ADR-0055 rule 9). std::nullopt and zero for a translate drag and without a drag; the viewport
-    // consumer sets and clears them with gizmoDrag. The UI can't follow the pointer itself: it doesn't
-    // see the pointer while a viewport drag is held.
+    // For a rotate drag held in this viewport: its grab at the press and the angle it last applied,
+    // in radians (signed, unbounded), from which viewportGizmo() gives the swept arc and the angle
+    // (ADR-0055 rule 9). std::nullopt and zero otherwise.
     std::optional<GizmoRingGrab> gizmoRing;
     float gizmoAngle = 0.0f;
+    // For a scale drag held in this viewport: its grab at the press and the factor it last applied
+    // (ADR-0055 rule 16). std::nullopt and 1 otherwise.
+    std::optional<GizmoScaleGrab> gizmoScale;
+    float gizmoFactor = 1.0f;
+    // For a rotate or scale drag held in this viewport: the pointer it last previewed at, in window
+    // pixels from the image's top-left corner (the press at first; outside the image once the pointer
+    // has left it), where the panel draws the angle or the factor. Zero otherwise. The UI can't follow
+    // the pointer itself: it doesn't see the pointer while a viewport drag is held.
     Vec2 gizmoPointer{0.0f};
+    // The viewport consumer sets and clears gizmoRing, gizmoAngle, gizmoScale, gizmoFactor and
+    // gizmoPointer with gizmoDrag.
 
     // The image's width / height; 1 while the image has no area.
     [[nodiscard]] float aspect() const noexcept {

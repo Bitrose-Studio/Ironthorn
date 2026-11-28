@@ -213,19 +213,37 @@ bool ViewportConsumer::beginGizmo(std::size_t index, Vec2 press, bool alt) {
     }
     const Vec2 pixel = press - state.imagePosition;
     const float tolerance = kGizmoGrabTolerance * m_displayScale;
-    const bool rotate = gizmo->tool == ViewportTool::Rotate;
-    const GizmoHandle handle =
-        rotate ? hitGizmoRings(gizmo->rings, pixel, tolerance) : hitGizmo(gizmo->layout, pixel, tolerance);
+    GizmoHandle handle = GizmoHandle::None;
+    switch (gizmo->tool) {
+        case ViewportTool::Translate:
+            handle = hitGizmo(gizmo->layout, pixel, tolerance);
+            break;
+        case ViewportTool::Rotate:
+            handle = hitGizmoRings(gizmo->rings, pixel, tolerance);
+            break;
+        case ViewportTool::Scale:
+            handle = hitGizmoScale(gizmo->scale, pixel, tolerance);
+            break;
+    }
     if (handle == GizmoHandle::None) {
         return false;
     }
     std::optional<GizmoRingGrab> ring;
-    if (rotate) {
-        ring = grabGizmoRing(state.camera, state.imageSize, gizmo->frame, gizmo->rings, handle, pixel);
-    }
-    Expected<GizmoDrag> drag =
-        rotate ? GizmoDrag::beginRotate(*m_session, ring.value_or(GizmoRingGrab{}), alt)
-               : GizmoDrag::begin(*m_session, handle, gizmo->frame, pickRay(state.camera, state.imageSize, pixel), alt);
+    std::optional<GizmoScaleGrab> scale;
+    const auto beginDrag = [&]() -> Expected<GizmoDrag> {
+        switch (gizmo->tool) {
+            case ViewportTool::Rotate:
+                ring = grabGizmoRing(state.camera, state.imageSize, gizmo->frame, gizmo->rings, handle, pixel);
+                return GizmoDrag::beginRotate(*m_session, ring.value_or(GizmoRingGrab{}), alt);
+            case ViewportTool::Scale:
+                scale = grabGizmoScale(gizmo->scale, gizmo->frame, handle, pixel);
+                return GizmoDrag::beginScale(*m_session, scale.value_or(GizmoScaleGrab{}), alt);
+            case ViewportTool::Translate:
+                break;
+        }
+        return GizmoDrag::begin(*m_session, handle, gizmo->frame, pickRay(state.camera, state.imageSize, pixel), alt);
+    };
+    Expected<GizmoDrag> drag = beginDrag();
     if (!drag) {
         // A press that grabs no point of the handle (nearly parallel to it) is an expected fallback.
         if (drag.error().code != "editor.gizmo.no_grab") {
@@ -240,7 +258,9 @@ bool ViewportConsumer::beginGizmo(std::size_t index, Vec2 press, bool alt) {
     state.gizmoDrag = handle;
     state.gizmoRing = ring;
     state.gizmoAngle = 0.0f;
-    state.gizmoPointer = ring.has_value() ? pixel : Vec2{0.0f};
+    state.gizmoScale = scale;
+    state.gizmoFactor = 1.0f;
+    state.gizmoPointer = ring.has_value() || scale.has_value() ? pixel : Vec2{0.0f};
     // A click waiting to be picked would select during the drag's transaction, which refuses it.
     for (std::size_t viewport = 0; viewport < kMaxViewports; ++viewport) {
         m_viewports->at(viewport).click.reset();
@@ -264,6 +284,8 @@ void ViewportConsumer::releaseGizmo(std::size_t viewport) noexcept {
     state.gizmoDrag = GizmoHandle::None;
     state.gizmoRing.reset();
     state.gizmoAngle = 0.0f;
+    state.gizmoScale.reset();
+    state.gizmoFactor = 1.0f;
     state.gizmoPointer = Vec2{0.0f};
 }
 
@@ -276,14 +298,18 @@ void ViewportConsumer::previewGizmo(Vec2 pointer) {
         return; // the image is gone (a closed panel): nothing to aim through
     }
     const Vec2 pixel = pointer - state.imagePosition;
-    const Expected<void> previewed = m_gizmo->tool() == ViewportTool::Rotate
-                                         ? m_gizmo->preview(pixel)
-                                         : m_gizmo->preview(pickRay(state.camera, state.imageSize, pixel));
+    const Expected<void> previewed = m_gizmo->tool() == ViewportTool::Translate
+                                         ? m_gizmo->preview(pickRay(state.camera, state.imageSize, pixel))
+                                         : m_gizmo->preview(pixel);
     if (!previewed) {
         ITH_LOG_WARNING(Gizmo, "{}", previewed.error().message);
     }
     if (state.gizmoRing.has_value()) {
         state.gizmoAngle = m_gizmo->angle();
+        state.gizmoPointer = pixel;
+    }
+    if (state.gizmoScale.has_value()) {
+        state.gizmoFactor = m_gizmo->factor();
         state.gizmoPointer = pixel;
     }
 }

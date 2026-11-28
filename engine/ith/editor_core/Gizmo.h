@@ -1,9 +1,11 @@
 #pragma once
 
-// The gizmos' math (ADR-0042 rules 23, 24 and 26; ADR-0055 rules 4 to 8), pure and without any UI or
-// GPU: the pick ray through a pixel of a viewport image; the translate gizmo's handles on screen,
-// their hit test, the closest point on an axis or a plane to a ray, the drag's world-space delta and
-// snapping; and the rotate gizmo's rings on screen, their hit test, the drag's angle and snapping.
+// The gizmos' math (ADR-0042 rules 23, 24 and 26; ADR-0055 rules 4 to 8 and 10 to 15), pure and
+// without any UI or GPU: the pick ray through a pixel of a viewport image; the translate gizmo's
+// handles on screen, their hit test, the closest point on an axis or a plane to a ray, the drag's
+// world-space delta and snapping; the rotate gizmo's rings on screen, their hit test, the drag's
+// angle and snapping; and the scale gizmo's handles on screen, their hit test, the drag's factor,
+// its clamp and snapping.
 //
 //   const ith::GizmoFrame frame = ith::gizmoFrame(world.worldMatrixOf(primary), ith::GizmoSpace::World);
 //   const std::optional<ith::GizmoLayout> layout =
@@ -25,6 +27,16 @@
 //   const float angle = ith::snapGizmoAngle(ith::dragGizmoRing(*turn, pixel), ith::kPi / 18.0f);
 //   const ith::Quat rotation = glm::angleAxis(angle, turn->axis);
 //
+//   // The scale gizmo, always in the primary's local frame:
+//   const ith::GizmoFrame own = ith::gizmoFrame(world.worldMatrixOf(primary), ith::GizmoSpace::Local);
+//   const std::optional<ith::GizmoScaleLayout> cubes =
+//       ith::layoutGizmoScale(camera, imageSize, own, ith::kGizmoArrowLength * displayScale);
+//   const ith::GizmoHandle cube = ith::hitGizmoScale(*cubes, pressPixel, ith::kGizmoGrabTolerance * displayScale);
+//   std::optional<ith::GizmoScaleGrab> stretch = ith::grabGizmoScale(*cubes, own, cube, pressPixel);
+//   // every frame of the drag:
+//   const float factor = ith::snapGizmoScale(ith::dragGizmoScale(*stretch, pixel), 0.25f);
+//   scale = scaleAtPress * ith::gizmoScaleFactors(stretch->handle, factor);
+//
 // Pixels are image pixels: window pixels from the viewport image's top-left corner, x right and y
 // down, over an image `imageSize` pixels large. The camera's projection is the viewport's
 // (ADR-0046): its horizontal fovX across the image's width and verticalFov(fovX, aspect) up it, so a
@@ -44,7 +56,13 @@
 // front, grabbable except where its tangent points nearly at the camera; its back half is never
 // grabbable. A drag turns by the pointer's travel along the grabbed point's tangent on screen divided
 // by the radius in pixels: linear, signed (positive is right-handed about the axis) and unbounded,
-// and it works on a ring seen edge-on. All functions are pure and thread-safe.
+// and it works on a ring seen edge-on.
+//
+// The scale gizmo has the translate gizmo's axes and planes, each axis ending in a square "cube", and
+// a centre square at the pivot (handle Center) that scales all three axes. A drag's factor is
+// 1 + the pointer's travel along the handle's screen direction / the arrow length in pixels: one
+// arrow length doubles. The factor never falls below kGizmoMinScaleFactor, so a scale never reaches
+// zero or changes its sign. All functions are pure and thread-safe.
 
 #include "ith/editor_core/EditorCamera.h"
 #include "ith/math/Geometry.h"
@@ -63,8 +81,9 @@ enum class GizmoSpace : std::uint8_t {
     Local, // the primary selected entity's rotation
 };
 
-// A handle of a gizmo; None: no handle. X, Y and Z are the translate gizmo's arrows and the rotate
-// gizmo's rings (the ring about that axis); the planes are the translate gizmo's.
+// A handle of a gizmo; None: no handle. X, Y and Z are the translate gizmo's arrows, the rotate
+// gizmo's rings (the ring about that axis) and the scale gizmo's axes; the planes are the translate
+// and scale gizmos'; Center is the scale gizmo's centre square, which scales all three axes.
 enum class GizmoHandle : std::uint8_t {
     None,
     X,
@@ -73,6 +92,7 @@ enum class GizmoHandle : std::uint8_t {
     XY,
     YZ,
     XZ,
+    Center,
 };
 
 // An arrow's length on screen, and a rotate ring's radius (ADR-0055 rule 4), in logical points (times
@@ -314,5 +334,80 @@ struct GizmoRingSweep {
 // image has no area, or the angle isn't finite.
 [[nodiscard]] std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 imageSize,
                                                            const GizmoRingGrab& grab, float angle) noexcept;
+
+// The half side of the square that ends each scale axis (its "cube"), and of the scale gizmo's
+// centre square, in logical points (times the display scale in pixels) (ADR-0055 rule 10).
+inline constexpr float kGizmoCubeHalfSize = 5.0f;
+inline constexpr float kGizmoCenterHalfSize = 8.0f;
+
+// The smallest factor a scale drag gives (ADR-0055 rule 14): a scale never reaches zero, which no
+// later drag could undo, and never changes its sign.
+inline constexpr float kGizmoMinScaleFactor = 0.01f;
+
+// The scale gizmo's handles on screen, in image pixels (ADR-0055 rule 10).
+struct GizmoScaleLayout {
+    // The axes and planes, laid out and faded as the translate gizmo's (layoutGizmo): each axis runs
+    // from the centre to its end, where its cube sits; the centre is the pivot's pixel, where the
+    // centre square sits. The centre square never fades.
+    GizmoLayout handles;
+    // The arrow length in pixels a drag's travel is divided by (layoutGizmoScale's `arrowPixels`).
+    float arrowPixels = 0.0f;
+    // The half sides of the cubes and of the centre square, in pixels: kGizmoCubeHalfSize and
+    // kGizmoCenterHalfSize scaled as the arrow is (arrowPixels / kGizmoArrowLength).
+    float cubeHalfPixels = 0.0f;
+    float centerHalfPixels = 0.0f;
+};
+
+// The scale gizmo at `frame` (the primary's local frame: the scale gizmo has no world space) seen by
+// `camera` in an image `imageSize` pixels large, with axes `arrowPixels` long when seen side-on
+// (kGizmoArrowLength times the display scale): layoutGizmo's axes and planes, plus the cube and
+// centre sizes in pixels. std::nullopt when layoutGizmo gives none. Precondition (asserted):
+// `arrowPixels` is finite and positive; otherwise std::nullopt.
+[[nodiscard]] std::optional<GizmoScaleLayout> layoutGizmoScale(const EditorCamera& camera, Vec2 imageSize,
+                                                               const GizmoFrame& frame, float arrowPixels) noexcept;
+
+// The handle a press at `pixel` grabs (ADR-0055 rule 11): Center inside the centre square (the pivot
+// is a handle in the Scale tool); else the nearest axis with opacity above 0 whose line (from the
+// centre to its end) is within `tolerance` pixels or whose cube contains the pixel, by the distance
+// to the line; else the first plane square (XY, YZ, XZ) with opacity above 0 that contains the
+// pixel; else None.
+[[nodiscard]] GizmoHandle hitGizmoScale(const GizmoScaleLayout& layout, Vec2 pixel, float tolerance) noexcept;
+
+// A scale drag's start (ADR-0055 rule 12).
+struct GizmoScaleGrab {
+    // The grabbed handle: an axis, a plane or Center.
+    GizmoHandle handle = GizmoHandle::None;
+    // The gizmo's frame at the press; its origin is the pivot.
+    GizmoFrame frame;
+    // The press, in image pixels.
+    Vec2 pixel{0.0f};
+    // The unit screen direction whose travel grows the factor: the axis's direction on screen, the
+    // direction from the centre to the plane square's centre, or up and right, (1, -1) / sqrt 2, for
+    // Center.
+    Vec2 direction{1.0f, 0.0f};
+    // The travel that doubles the factor, in pixels (GizmoScaleLayout::arrowPixels).
+    float arrowPixels = 1.0f;
+};
+
+// Starts a scale drag of `handle` of the gizmo at `frame` (the frame `layout` was made for) at the
+// press `pixel`; std::nullopt for None, or when an axis or a plane gives no direction on screen
+// (seen exactly end-on or edge-on).
+[[nodiscard]] std::optional<GizmoScaleGrab> grabGizmoScale(const GizmoScaleLayout& layout, const GizmoFrame& frame,
+                                                           GizmoHandle handle, Vec2 pixel) noexcept;
+
+// The factor dragging `grab` to `pixel` gives: 1 + the pointer's travel from the press along
+// grab.direction / grab.arrowPixels, at least kGizmoMinScaleFactor. A pixel that isn't finite gives a
+// factor that isn't.
+[[nodiscard]] float dragGizmoScale(const GizmoScaleGrab& grab, Vec2 pixel) noexcept;
+
+// `factor` rounded to 1 plus a whole number of `step`s (relative to the press, whose factor is 1),
+// and, should that fall below kGizmoMinScaleFactor, the smallest such value that doesn't: with a
+// step that divides 1 (every toolbar preset) that is one step. Precondition (asserted): `step` is
+// finite and positive; otherwise `factor` unchanged.
+[[nodiscard]] float snapGizmoScale(float factor, float step) noexcept;
+
+// The per-axis factors (along the frame's X, Y and Z) that `factor` on `handle` gives: an axis
+// changes its component, a plane its two, Center all three; the others stay 1. None gives (1, 1, 1).
+[[nodiscard]] Vec3 gizmoScaleFactors(GizmoHandle handle, float factor) noexcept;
 
 } // namespace ith

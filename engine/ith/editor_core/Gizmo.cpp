@@ -87,6 +87,37 @@ bool insideQuad(const std::array<Vec2, 4>& corners, Vec2 point) noexcept {
     return true;
 }
 
+// The visible axis a press at `pixel` grabs: of those whose line from the centre to its end is within
+// `tolerance` pixels, or whose end has the pixel within `cubeHalf` pixels in x and y (0: no cube),
+// the one whose line is nearest; None when there is none.
+GizmoHandle nearestAxis(const GizmoLayout& layout, Vec2 pixel, float tolerance, float cubeHalf) noexcept {
+    GizmoHandle best = GizmoHandle::None;
+    float bestDistance = 0.0f;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!(layout.axisOpacity[axis] > 0.0f)) {
+            continue;
+        }
+        const float distance = distanceToSegment(pixel, layout.center, layout.axisEnds[axis]);
+        const Vec2 fromEnd = glm::abs(pixel - layout.axisEnds[axis]);
+        const bool inCube = cubeHalf > 0.0f && fromEnd.x <= cubeHalf && fromEnd.y <= cubeHalf;
+        if ((distance <= tolerance || inCube) && (best == GizmoHandle::None || distance < bestDistance)) {
+            best = gizmoAxisHandle(axis);
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+// The first visible plane square (XY, YZ, XZ) that contains `pixel`, or None.
+GizmoHandle planeAt(const GizmoLayout& layout, Vec2 pixel) noexcept {
+    for (std::size_t plane = 0; plane < 3; ++plane) {
+        if (layout.planeOpacity[plane] > 0.0f && insideQuad(layout.planes[plane], pixel)) {
+            return gizmoPlaneHandle(plane);
+        }
+    }
+    return GizmoHandle::None;
+}
+
 // The index of the axis normal to plane `plane`.
 std::size_t normalOf(std::size_t plane) noexcept {
     const std::array<std::size_t, 2> axes = gizmoPlaneAxes(plane);
@@ -103,9 +134,13 @@ constexpr float kFrontSlack = 1e-4f;
 
 // The world step along a ring's tangent, as a fraction of its radius, that the grab projects to find
 // the tangent's direction on screen; a step that moves less than kMinTangentPixels on screen gives no
-// direction.
+// direction. A scale handle's screen direction shorter than kMinTangentPixels gives none either.
 constexpr float kTangentStep = 0.01f;
 constexpr float kMinTangentPixels = 1e-6f;
+
+// How far below the scale snapping's minimum a grid factor may compute and still count as on it:
+// above float's rounding of factors near 1, far below any step a user would set.
+constexpr float kFloorTolerance = 1e-5f;
 
 // The offset from the pivot of ring `axis`'s point at `angle`, for a ring `radius` large.
 Vec3 ringOffset(const GizmoFrame& frame, std::size_t axis, float radius, float angle) noexcept {
@@ -347,27 +382,8 @@ GizmoHandle hitGizmo(const GizmoLayout& layout, Vec2 pixel, float tolerance) noe
     if (glm::length(pixel - layout.center) <= tolerance) {
         return GizmoHandle::None;
     }
-    GizmoHandle best = GizmoHandle::None;
-    float bestDistance = 0.0f;
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        if (!(layout.axisOpacity[axis] > 0.0f)) {
-            continue;
-        }
-        const float distance = distanceToSegment(pixel, layout.center, layout.axisEnds[axis]);
-        if (distance <= tolerance && (best == GizmoHandle::None || distance < bestDistance)) {
-            best = gizmoAxisHandle(axis);
-            bestDistance = distance;
-        }
-    }
-    if (best != GizmoHandle::None) {
-        return best;
-    }
-    for (std::size_t plane = 0; plane < 3; ++plane) {
-        if (layout.planeOpacity[plane] > 0.0f && insideQuad(layout.planes[plane], pixel)) {
-            return gizmoPlaneHandle(plane);
-        }
-    }
-    return GizmoHandle::None;
+    const GizmoHandle axis = nearestAxis(layout, pixel, tolerance, 0.0f);
+    return axis != GizmoHandle::None ? axis : planeAt(layout, pixel);
 }
 
 std::optional<GizmoGrab> grabGizmo(GizmoHandle handle, const GizmoFrame& frame, const Ray& ray) noexcept {
@@ -590,6 +606,105 @@ std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 im
     }
     sweep.count = steps + 1;
     return sweep;
+}
+
+std::optional<GizmoScaleLayout> layoutGizmoScale(const EditorCamera& camera, Vec2 imageSize, const GizmoFrame& frame,
+                                                 float arrowPixels) noexcept {
+    const bool validLength = std::isfinite(arrowPixels) && arrowPixels > 0.0f;
+    ITH_ASSERT_MSG(validLength, "the gizmo's arrow length must be finite and positive");
+    if (!validLength) {
+        return std::nullopt;
+    }
+    const std::optional<GizmoLayout> handles = layoutGizmo(camera, imageSize, frame, arrowPixels);
+    if (!handles.has_value()) {
+        return std::nullopt;
+    }
+    const float points = arrowPixels / kGizmoArrowLength; // pixels per logical point
+    return GizmoScaleLayout{.handles = *handles,
+                            .arrowPixels = arrowPixels,
+                            .cubeHalfPixels = kGizmoCubeHalfSize * points,
+                            .centerHalfPixels = kGizmoCenterHalfSize * points};
+}
+
+GizmoHandle hitGizmoScale(const GizmoScaleLayout& layout, Vec2 pixel, float tolerance) noexcept {
+    const GizmoLayout& handles = layout.handles;
+    // The centre square first: in the Scale tool the pivot scales instead of picking.
+    const Vec2 fromCenter = glm::abs(pixel - handles.center);
+    if (fromCenter.x <= layout.centerHalfPixels && fromCenter.y <= layout.centerHalfPixels) {
+        return GizmoHandle::Center;
+    }
+    const GizmoHandle axis = nearestAxis(handles, pixel, tolerance, layout.cubeHalfPixels);
+    return axis != GizmoHandle::None ? axis : planeAt(handles, pixel);
+}
+
+std::optional<GizmoScaleGrab> grabGizmoScale(const GizmoScaleLayout& layout, const GizmoFrame& frame,
+                                             GizmoHandle handle, Vec2 pixel) noexcept {
+    const GizmoLayout& handles = layout.handles;
+    Vec2 direction{0.0f};
+    if (handle == GizmoHandle::Center) {
+        direction = Vec2{1.0f, -1.0f}; // up and right on screen: image y points down
+    } else if (const std::optional<std::size_t> axis = gizmoAxisOf(handle)) {
+        direction = handles.axisEnds[*axis] - handles.center;
+    } else if (const std::optional<std::size_t> plane = gizmoPlaneOf(handle)) {
+        // Toward the square's centre as projected: where its diagonals cross on screen (projection
+        // keeps lines straight; the corners' average is off under perspective).
+        const std::array<Vec2, 4>& corners = handles.planes[*plane];
+        const Vec2 first = corners[2] - corners[0];
+        const Vec2 second = corners[3] - corners[1];
+        const float denominator = cross(first, second);
+        if (!(std::abs(denominator) > kMinTangentPixels)) {
+            return std::nullopt; // edge-on: no centre to aim at
+        }
+        direction = corners[0] + first * (cross(corners[1] - corners[0], second) / denominator) - handles.center;
+    } else {
+        return std::nullopt;
+    }
+    const float length = glm::length(direction);
+    if (!(length > kMinTangentPixels) || !std::isfinite(length) || !(layout.arrowPixels > 0.0f)) {
+        return std::nullopt;
+    }
+    return GizmoScaleGrab{.handle = handle,
+                          .frame = frame,
+                          .pixel = pixel,
+                          .direction = direction / length,
+                          .arrowPixels = layout.arrowPixels};
+}
+
+float dragGizmoScale(const GizmoScaleGrab& grab, Vec2 pixel) noexcept {
+    const float factor = 1.0f + glm::dot(pixel - grab.pixel, grab.direction) / grab.arrowPixels;
+    return std::isfinite(factor) ? std::max(factor, kGizmoMinScaleFactor) : factor;
+}
+
+float snapGizmoScale(float factor, float step) noexcept {
+    const bool valid = std::isfinite(step) && step > 0.0f;
+    ITH_ASSERT_MSG(valid, "the snapping step must be finite and positive");
+    if (!valid) {
+        return factor;
+    }
+    // Relative to the press: 1 plus a whole number of steps.
+    const float snapped = 1.0f + std::round((factor - 1.0f) / step) * step;
+    if (snapped >= kGizmoMinScaleFactor || !std::isfinite(snapped)) {
+        return snapped;
+    }
+    // The smallest step of the same grid at or above the minimum. The tolerance keeps a grid point that
+    // lies on the minimum, which float arithmetic misses by a hair, from counting as below it.
+    const float steps = std::ceil((kGizmoMinScaleFactor - 1.0f - kFloorTolerance) / step);
+    return std::max(1.0f + steps * step, kGizmoMinScaleFactor);
+}
+
+Vec3 gizmoScaleFactors(GizmoHandle handle, float factor) noexcept {
+    if (handle == GizmoHandle::Center) {
+        return Vec3(factor);
+    }
+    Vec3 factors(1.0f);
+    if (const std::optional<std::size_t> axis = gizmoAxisOf(handle)) {
+        factors[static_cast<glm::length_t>(*axis)] = factor;
+    } else if (const std::optional<std::size_t> plane = gizmoPlaneOf(handle)) {
+        for (const std::size_t each : gizmoPlaneAxes(*plane)) {
+            factors[static_cast<glm::length_t>(each)] = factor;
+        }
+    }
+    return factors;
 }
 
 } // namespace ith

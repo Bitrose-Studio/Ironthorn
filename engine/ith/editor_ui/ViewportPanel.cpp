@@ -848,8 +848,9 @@ void ViewportPanel::draw(std::string_view instanceId) {
     if (instance.texture == 0) {
         return;
     }
+    // The scale gizmo's handles are editor core data the panel doesn't draw yet.
     const std::optional<ViewportGizmo> gizmo = viewportGizmo(*m_session, state, displayScale);
-    if (!gizmo.has_value()) {
+    if (!gizmo.has_value() || gizmo->tool == ViewportTool::Scale) {
         return;
     }
     const bool rotate = gizmo->tool == ViewportTool::Rotate;

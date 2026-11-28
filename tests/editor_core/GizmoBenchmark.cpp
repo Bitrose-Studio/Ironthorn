@@ -80,11 +80,18 @@ int main() {
             return rings.has_value() ? hitGizmoRings(*rings, pressAt(iteration), tolerance) : GizmoHandle::None;
         },
         hits);
+    const double scale = measure(
+        [&](int iteration) {
+            const std::optional<GizmoScaleLayout> layout = layoutGizmoScale(camera, kImage, frame, kGizmoArrowLength);
+            return layout.has_value() ? hitGizmoScale(*layout, pressAt(iteration), tolerance) : GizmoHandle::None;
+        },
+        hits);
 
     std::printf("Gizmo layout plus hit test, %.0f x %.0f image, median of %d batches of %d:\n", kImage.x, kImage.y,
                 kSamples, kBatch);
     std::printf("  %-40s %8.3f us\n", "translate (arrows and planes)", translate);
     std::printf("  %-40s %8.3f us\n", "rotate (three rings of 64 points)", rotate);
+    std::printf("  %-40s %8.3f us\n", "scale (centre, axes and planes)", scale);
     std::printf("  (%d presses grabbed a handle)\n", hits);
     return 0;
 }

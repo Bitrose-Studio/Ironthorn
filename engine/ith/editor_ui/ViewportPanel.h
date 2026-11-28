@@ -108,8 +108,8 @@
 // is held (ViewportGizmo::rotation) only the dragged ring is drawn, in gizmoHovered, over its swept
 // arc filled from the pivot in gizmoHovered at kGizmoFaintOpacity, and the signed angle in degrees
 // with one decimal ("+37.5°") sits on a backdrop below and right of the pointer, also once the
-// pointer has left the image during the drag, kept inside the image. drawnGizmo()
-// reports what was drawn.
+// pointer has left the image during the drag, kept inside the image. The Scale tool's gizmo isn't
+// drawn yet. drawnGizmo() reports what was drawn.
 //
 // The toolbar runs commands; nothing in it changes state directly: the transform tool
 // (ith.viewport.translate_tool, rotate_tool, scale_tool), the current tool's snapping and its step

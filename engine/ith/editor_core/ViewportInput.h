@@ -32,19 +32,23 @@
 //
 // The gizmos (ViewportGizmo.h): an LMB press on one of the handles of the gizmo the viewport shows
 // (viewportGizmo(), at setDisplayScale(), hit-tested within kGizmoGrabTolerance points: hitGizmo for
-// the translate tool's arrows and planes, hitGizmoRings for the rotate tool's rings) starts a gizmo
-// drag instead of a click candidate or an orbit: GizmoDrag::begin opens the "Translate" transaction,
-// GizmoDrag::beginRotate (from grabGizmoRing at the press) the "Rotate" one, and with Alt at the
-// press either first duplicates the selection inside it. While the drag is held,
-// ViewportState::gizmoDrag names the handle, and for a rotate drag ViewportState::gizmoRing holds its
-// grab and gizmoAngle the angle last applied; update() previews the pointer's latest position
-// (GizmoDrag::preview: its pick ray for Translate, its image pixel for Rotate), once per frame; the
-// release previews its own position and commits, one undo entry. The drag keeps the tool it began
-// with. Esc reaches the keymap, which cancels the open transaction (Transactions::cancelOpen): the
-// world is restored, the next update() clears gizmoDrag and gizmoRing, and the drag stays held,
-// moving nothing, until the release. A release without any change cancels instead of committing
-// (GizmoDrag::commit), so an Alt press leaves no copies. A drag that can't begin (GizmoDrag::begin's
-// and beginRotate's errors) is logged as a warning in the "Gizmo" category,
+// the translate tool's arrows and planes, hitGizmoRings for the rotate tool's rings, hitGizmoScale
+// for the scale tool's centre, axes and planes) starts a gizmo drag instead of a click candidate or
+// an orbit: GizmoDrag::begin opens the "Translate" transaction, GizmoDrag::beginRotate (from
+// grabGizmoRing at the press) the "Rotate" one, GizmoDrag::beginScale (from grabGizmoScale) the
+// "Scale" one, and with Alt at the press each first duplicates the selection inside it. In the scale
+// tool the pivot is the centre handle, so a press there scales instead of clicking. While the drag
+// is held, ViewportState::gizmoDrag names the handle, for a rotate drag ViewportState::gizmoRing
+// holds its grab and gizmoAngle the angle last applied, for a scale drag gizmoScale and gizmoFactor
+// the same, and for either gizmoPointer the pointer of the last preview; update() previews the
+// pointer's latest position (GizmoDrag::preview: its pick ray for Translate, its image pixel for
+// Rotate and Scale), once per frame; the release previews its own position and commits, one undo
+// entry. The drag keeps the tool it began with. Esc reaches the keymap, which cancels the open
+// transaction (Transactions::cancelOpen): the world is restored, the next update() clears what the
+// state says about the drag, and the drag stays held, moving nothing, until the release. A release
+// without any change cancels instead of committing (GizmoDrag::commit), so an Alt press leaves no
+// copies. A drag that can't begin (GizmoDrag::begin's, beginRotate's and beginScale's errors) is
+// logged as a warning in the "Gizmo" category,
 // except a press that grabs no point of the handle (an expected fallback), and the press starts its
 // gesture as if it missed the handles. A drag that begins drops every viewport's waiting click, which
 // would select inside the drag's transaction. A press that misses the handles starts its gesture as
@@ -203,8 +207,8 @@ private:
     // Ends the held gizmo drag of viewport `viewport` on its release at window pixel `release`:
     // previews there and commits.
     void endGizmo(std::size_t viewport, Vec2 release);
-    // Clears what viewport `viewport`'s state says about a held gizmo drag (gizmoDrag, gizmoRing and
-    // gizmoAngle): nothing is held any more.
+    // Clears what viewport `viewport`'s state says about a held gizmo drag (gizmoDrag, gizmoRing,
+    // gizmoAngle, gizmoScale, gizmoFactor and gizmoPointer): nothing is held any more.
     void releaseGizmo(std::size_t viewport) noexcept;
     // The field of m_flyKeys that the physical key `key` holds, or null.
     bool* flyKey(Key key) noexcept;

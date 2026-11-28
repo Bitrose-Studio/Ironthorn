@@ -582,7 +582,8 @@ held press's candidate (ADR-0047 item 2). The batch counts as a whole: a real re
 the focus loss in the same batch is cancelled too.
 
 The gizmo hit-tests its handles at the press first ([Gizmos](#gizmos)).
-Only a press that misses them, or lands on the pivot itself, stays a click candidate.
+Only a press that misses them, or lands on the pivot itself, stays a click candidate, except in the
+Scale tool, where the pivot is the centre handle.
 
 `ViewportPick.h` holds the GPU-free half (ADR-0042 rules 21 and 22):
 
@@ -603,11 +604,12 @@ Only a press that misses them, or lands on the pivot itself, stays a click candi
 
 ### Gizmos
 
-The translate gizmo ([ADR-0042](../decisions/0042-editor-viewport.md) rules 23 to 26) and the
-rotate gizmo ([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 1 to
-9) have two headless halves: the pure math in `Gizmo.h`, and the session side in
-`ViewportGizmo.h`, which the viewport consumer runs. The editor UI only draws them
-([editor UI](editor-ui.md#viewport)). The scale tool shows no gizmo yet.
+The translate gizmo ([ADR-0042](../decisions/0042-editor-viewport.md) rules 23 to 26), the
+rotate gizmo and the scale gizmo
+([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 1 to 16) have two
+headless halves: the pure math in `Gizmo.h`, and the session side in `ViewportGizmo.h`, which the
+viewport consumer runs. The editor UI only draws them ([editor UI](editor-ui.md#viewport)); it
+doesn't draw the scale gizmo yet, though its handles already take presses.
 
 **The math** (`Gizmo.h`; pure, thread-safe). Pixels are image pixels: window pixels from the
 image's top-left corner.
@@ -672,25 +674,56 @@ The rotate gizmo's math, in the same header:
   from the grabbed point along the ring by the angle, past a full turn by the angle modulo a full
   turn, at most 2π/64 apart, with the centre to fan the fill from.
 
+The scale gizmo's math, in the same header. Its frame is always the primary's own axes, whatever
+the world/local toggle says (ADR-0055 rule 13). `viewportGizmo` takes them from the primary's local
+rotation (and the signs of its scale) under its parent's world matrix, so a zero or tiny scale of
+the primary keeps them, where `gizmoFrame` of its world matrix would fall back to the world's axes;
+a parent that collapses a direction still gives the world's:
+
+- `layoutGizmoScale(camera, imageSize, frame, arrowPixels)` is `layoutGizmo`'s axes and planes,
+  faded the same way, plus the pixel sizes of the squares: each axis ends in a "cube" of
+  `kGizmoCubeHalfSize` (5 points) half side, and the pivot carries a centre square of
+  `kGizmoCenterHalfSize` (8 points), which never fades. `arrowPixels` is kept for the drag.
+- `hitGizmoScale(layout, pixel, tolerance)` takes the centre square first (`GizmoHandle::Center`:
+  in the Scale tool the pivot scales instead of picking), then the nearest visible axis whose line
+  is within the tolerance or whose cube contains the pixel, then the first visible plane square
+  that contains it.
+- `grabGizmoScale(layout, frame, handle, pixel)` keeps the press and a unit screen direction: the
+  axis on screen, the direction from the pivot to the plane square's centre, or up and right,
+  (1, −1)/√2, for the centre. An axis seen exactly end-on gives no grab.
+  `dragGizmoScale(grab, pixel)` is `1 + travel / arrowPixels`, the travel being the pointer's
+  motion along that direction: one arrow length doubles, linear both ways, clamped to at least
+  `kGizmoMinScaleFactor` (0.01), so a scale never reaches zero or changes its sign.
+- `snapGizmoScale(factor, step)` rounds the factor to `1 + k · step` (relative to the press) and,
+  should that fall below the minimum, takes the smallest such value above it: one step for every
+  step that divides 1 (all the toolbar presets), 1 for a step over 1, so a snapped drag never
+  shrinks to zero.
+- `gizmoScaleFactors(handle, factor)` is the per-axis factor: an axis changes its component, a
+  plane its two, the centre all three.
+
 **The session side** (`ViewportGizmo.h`). `viewportGizmo(session, state, displayScale)` is the
-gizmo a viewport shows, or none: it needs the Translate or Rotate tool, a live primary selected
-entity, no game view, an image with area, and a level that is neither playing nor being opened. It
-is also hidden while another interaction's transaction is open (a Details field being typed into),
-since a drag would be refused; a gizmo drag's own transaction keeps it shown. It sits at the
-primary's world position (`World::worldMatrixOf`, so it follows a drag at once) with the axes of
-`Viewports::gizmoSpace()`. Its `tool` says which handles it has: `layout` (arrows and planes) for
-Translate, `rings` for Rotate. While a rotate drag is held in the viewport, `rotation` holds what
+gizmo a viewport shows, or none: it needs a live primary selected entity, no game view, an image
+with area, and a level that is neither playing nor being opened. It is also hidden while another
+interaction's transaction is open (a Details field being typed into), since a drag would be
+refused; a gizmo drag's own transaction keeps it shown. It sits at the primary's world position
+(`World::worldMatrixOf`, so it follows a drag at once) with the axes of `Viewports::gizmoSpace()`,
+or in the Scale tool always the primary's own. Its `tool` says which handles it has: `layout`
+(arrows and planes) for Translate, `rings` for Rotate, `scale` (axes, cubes, planes and centre) for
+Scale. While a scale drag is held, `scaling` holds the dragged `handle`, the `factor` last applied
+and the `pointer` of the last preview, for the panel to draw the factor next to (ADR-0055 rule 16);
+the consumer keeps them in `ViewportState::gizmoScale`, `gizmoFactor` and `gizmoPointer`. While a
+rotate drag is held in the viewport, `rotation` holds what
 the panel draws instead of the three rings (ADR-0055 rule 9): the dragged `ring`, the `sweep` arc,
 the angle last applied in `degrees` (signed, unbounded, snapped when snapping is on), and the
 `pointer` it was previewed at, in image pixels (outside the image once the pointer has left it),
 which the panel draws the angle next to: the UI doesn't see the pointer during a held viewport drag.
 The consumer keeps the drag's grab, angle and pointer in `ViewportState::gizmoRing`, `gizmoAngle`
 and `gizmoPointer` for that.
-While such a drag is held, `viewportGizmo` is the rotate gizmo at the drag's frame from the press,
-whatever the tool and the space are now, as the drag itself keeps them.
+While a rotate or scale drag is held, `viewportGizmo` is that tool's gizmo at the drag's frame from
+the press, whatever the tool and the space are now, as the drag itself keeps them.
 
-`GizmoDrag` is one drag, one transaction named "Translate" or "Rotate" (ADR-0037 rule 6, the
-Details pattern). It keeps the tool and the frame of its press, so changing the tool or the space
+`GizmoDrag` is one drag, one transaction named "Translate", "Rotate" or "Scale" (ADR-0037 rule 6,
+the Details pattern). It keeps the tool and the frame of its press, so changing the tool or the space
 during it changes nothing:
 
 ```cpp
@@ -701,20 +734,27 @@ drag->commit();     // one undo entry if it moved; cancel() or Esc puts everythi
 ith::Expected<ith::GizmoDrag> turn = ith::GizmoDrag::beginRotate(session, ringGrab, alt);
 turn->preview(pointerPixel); // a rotate drag previews the pointer's image pixel
 turn->commit();
+
+ith::Expected<ith::GizmoDrag> stretch = ith::GizmoDrag::beginScale(session, scaleGrab, alt);
+stretch->preview(pointerPixel); // so does a scale drag
+stretch->commit();
 ```
 
-- `begin` and `beginRotate` open the transaction. With Alt at the press they first run the
-  duplicate command's function inside it, so the copies become the selection and are what moves;
-  the registry's checks for `ith.edit.duplicate` run before. That function runs outside the
+- `begin`, `beginRotate` and `beginScale` open the transaction. With Alt at the press they first
+  run the duplicate command's function inside it, so the copies become the selection and are what
+  moves; the registry's checks for `ith.edit.duplicate` run before. That function runs outside the
   registry's depth counter, so it must not run registry commands itself (recorded at
-  `duplicate()`). Both refuse during another interaction, while playing or opening, with an empty
-  selection, and when the press grabs nothing (for `beginRotate`, a grab that names no ring).
+  `duplicate()`). All refuse during another interaction, while playing or opening, with an empty
+  selection, and when the press grabs nothing (for `beginRotate` and `beginScale`, a grab that
+  names no handle).
 - The moved entities are the selected roots: a selected entity whose ancestor is also selected
   moves with it. An entity without a `LocalTransform` is skipped, and so is one whose parent's
   matrix collapses a direction. That test is scale-invariant: the determinant of the parent's 3x3
   with unit columns must be at least 1e-6, computed in double, so a tiny but uniform scale still
   moves and a zero scale doesn't. A rotate drag also skips a root whose parent gives no finite
   rotation to turn it by. Roots skipped for their parent are logged once per drag (Info, `Gizmo`).
+  A scale drag skips no root for its parent: it writes only the local scale, so every selected
+  root with a `LocalTransform` scales.
 - `preview` sets each root's `LocalTransform.translation` to its translation at the press plus the
   world-space delta in its parent's space (the inverse of the parent's world 3x3), so it moves the
   same in the world under rotated and scaled parents. The delta is snapped when the store's
@@ -739,27 +779,38 @@ turn->commit();
   under a mirrored parent, whose decomposition folds the mirror into a negative z scale, so the
   build conjugates by the parent's whole 3x3 instead, as above. Under parents without a mirror both
   give the same rotation.
+- A scale drag's `preview(pixel)` takes `dragGizmoScale`'s factor, rounded by `snapGizmoScale` to
+  the scale step when scale snapping is on, and sets each root's `LocalTransform.scale` to its
+  scale at the press times `gizmoScaleFactors(handle, factor)`, component-wise along the root's own
+  axes. Translations and rotations don't change: each root scales about its own origin, also in a
+  multi-selection, and children follow. The stored transform therefore stays decomposable; under a
+  rotated, non-uniformly scaled parent the world result is skewed by the parent, as a Details edit
+  of the scale would be. A mirrored scale keeps its sign, since the factor is always positive. A
+  factor equal to the last applied one applies nothing, and a frame with a scale that isn't finite
+  is skipped whole.
 - `commit` records the entry only when the last change applied isn't the identity: a non-zero
-  delta, or an angle that isn't a whole number of turns (within 1e-4 radians, since snapped steps
-  that add up to a turn don't land on 2π exactly). Otherwise (a press and release without a move,
-  nothing that can move, a drag back to the start or once around) it cancels, so an Alt press
-  leaves no copies and no entry. `angle()` keeps the last applied angle after the drag ends, Esc
-  included.
+  delta, an angle that isn't a whole number of turns (within 1e-4 radians, since snapped steps
+  that add up to a turn don't land on 2π exactly), or a factor other than exactly 1. Otherwise (a
+  press and release without a move, nothing that can move, a drag back to the start or once
+  around, a small scale drag that snaps to 1) it cancels, so an Alt press leaves no copies and no
+  entry. `angle()` and `factor()` keep the last applied value after the drag ends, Esc included.
 - Esc reaches the keymap consumer, which cancels the open transaction
   (`Transactions::cancelOpen`): the world and the selection come back, the copies of an Alt drag
   are removed, and `preview` and `commit` then do nothing.
 
 **In the consumer.** An LMB press on an image, with or without Alt, first hit-tests the handles of
 `viewportGizmo()` at `setDisplayScale()`: `hitGizmo` in the Translate tool, `hitGizmoRings` in the
-Rotate tool. A hit starts the `Gizmo` gesture and `GizmoDrag::begin`, or `grabGizmoRing` and
-`GizmoDrag::beginRotate`; `ViewportState::gizmoDrag` names the handle while it is held, so the
-panel highlights it, and for a rotate drag `gizmoRing`, `gizmoAngle` and `gizmoPointer` hold its
-grab, angle and the pointer of its last preview (the press at first). A
-drag previews with the pointer's pick ray (Translate) or image pixel (Rotate). A drag that begins
+Rotate tool, `hitGizmoScale` in the Scale tool (where a press on the pivot scales). A hit starts the
+`Gizmo` gesture and `GizmoDrag::begin`, `grabGizmoRing` and `GizmoDrag::beginRotate`, or
+`grabGizmoScale` and `GizmoDrag::beginScale`; `ViewportState::gizmoDrag` names the handle while it
+is held, so the panel highlights it, for a rotate drag `gizmoRing` and `gizmoAngle` hold its grab
+and angle, for a scale drag `gizmoScale` and `gizmoFactor` its grab and factor, and for either
+`gizmoPointer` the pointer of its last preview (the press at first). A drag previews with the
+pointer's pick ray (Translate) or image pixel (Rotate, Scale). A drag that begins
 drops every viewport's waiting click, which would otherwise select inside the drag's transaction
 and be refused. The pointer's motion is stored, and `update()` previews its latest position once
 per frame. The release previews its own position and commits. After Esc, the next `update()`
-clears `gizmoDrag` and `gizmoRing`, and the drag stays held, moving nothing, until the release; a
+clears all of that, and the drag stays held, moving nothing, until the release; a
 transaction opened or an undo made before that release is left alone. A drag that can't begin is
 logged as a warning in the `Gizmo` category (except a press that grabs no point of the handle, an
 expected fallback), and the press starts the gesture it would have started without the gizmo. A
@@ -771,7 +822,9 @@ report-only) times each tool's layout plus hit test on a 1280 x 800 image.
 
 **Not yet.** Each preview frame applies one patch per root, and `Transactions::merge` compares it
 with every earlier inverse of the drag, so a drag of many roots costs quadratic work per frame.
-Indexing the collected inverse by entity is follow-up work. The scale gizmo isn't built yet.
+Indexing the collected inverse by entity is follow-up work. The editor UI doesn't draw the scale
+gizmo yet (ADR-0055 slice 5): until it does, the Scale tool's handles, the pivot included, take
+presses without being shown.
 
 ## View models
 
@@ -1279,12 +1332,12 @@ runner serves the headless tests and the editor's `--automation` run.
   drags; the reach clamp toward the horizon; snapping in world and local frames;
 - the gizmo tests (`ViewportGizmoTests.cpp`), through a real `Input` with the keymap and viewport
   consumers: where the gizmo shows (the primary's world position, display scale 2) and where not
-  (rotate and scale tools, game view, playing, no image, no selection); local space; a drag
+  (game view, playing, no image, no selection); local space; a drag
   previewed once per frame and one "Translate" entry on the release, with undo and redo; a press
   and release without a move recording nothing; Esc restoring the world and recording nothing;
   Alt duplicating and dragging the copies in one entry, and Esc removing them; presses off the
-  handles still clicking or orbiting, and the pivot clicking; a handle's place clicking with
-  another tool, in game view and from a consumer without the gizmo; snapping on and off, untouched
+  handles still clicking or orbiting, and the pivot clicking; a handle's place clicking in game
+  view, during another interaction and from a consumer without the gizmo; snapping on and off, untouched
   by the rotate and scale settings; plane drags; a child under a rotated, scaled parent and a
   selected child of a selected parent; a drag
   released outside the image; the gizmo hidden during another interaction; an Alt press without a
@@ -1294,6 +1347,26 @@ runner serves the headless tests and the editor's `--automation` run.
   duplicate or an undo before the release left alone; a NaN root and an overflowing root skipping
   the whole frame; a tiny-scale parent moving and a zero-scale one skipped; and `GizmoDrag`'s
   refusals, its unchanged deltas and its cancel-on-destruction;
+- the scale gizmo math tests (`GizmoScaleTests.cpp`): the layout matching translate's handles with
+  the cube and centre sizes at display scale 1 and 2, and its refusals; the hit order (the centre
+  square first, also over an axis's start; an axis by its line or its cube, the nearest of two;
+  hidden axes and edge-on planes never; planes after axes); the grab's direction per axis, plane
+  and centre, and no grab for None, an end-on axis or a layout without an arrow length; the factor
+  for axis, plane and centre travel, at display scale 2, clamped at the minimum and not finite for
+  a non-finite pixel; snapping relative to the press, its clamp to one step, steps that don't
+  divide 1 or exceed it, and bad steps asserting; the per-axis factors of every handle; a mirrored
+  scale keeping its sign;
+- the scale gizmo tests (`ViewportGizmoTests.cpp`, `editor_core.viewport_scale`): the gizmo in the
+  primary's own axes whatever the space, at display scale 2, and hidden while playing, in game
+  view, while opening, without an image or a selection and during another interaction (the pivot
+  then clicks); an axis drag previewed once per frame, the state the panel reads, one "Scale"
+  entry, undo exact and redo; plane and centre drags, the pivot scaling without a click; several
+  roots scaling about their own origins with a selected child left to follow; rotated
+  non-uniform, mirrored, tiny and zero-scale parents, where only the local scale changes and no
+  root is skipped; the clamp with and without snapping on a mirrored scale; snapping by the scale
+  step only; Esc and focus loss; the Alt duplicate; releases that change nothing (the pivot, an Alt
+  press, there and back, a move that snaps to 1); the drag keeping its tool and frame; a NaN or
+  overflowing root skipping the frame; and `beginScale`'s refusals;
 - the picking tests (`ViewportPickTests.cpp`): an entity's texel and back (slot 0, the largest
   generation, the empty texel), replace, toggle and add on hits, empty space with each mode, and
   stale hits (a despawned entity, its reused slot, an unused slot) and entities without a stable id

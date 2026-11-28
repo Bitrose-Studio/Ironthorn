@@ -565,6 +565,7 @@ the category `Viewport`.
 [ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 4 and 9). When the
 instance shows a gizmo (`viewportGizmo()`, [editor core](editor-core.md#gizmos): the Translate or
 Rotate tool, a selection, not game view), `draw()` draws it over the image at the primary's pivot.
+The Scale tool's gizmo exists in editor core and takes presses, but isn't drawn yet.
 It uses the window's draw list, after the image, clipped to it. So the gizmo is always on top of the
 scene and needs no scene render, while a floating window or a popup over the image (the snap-step
 list, for one) still covers it, as it covers the image's clicks. The geometry is editor core's
