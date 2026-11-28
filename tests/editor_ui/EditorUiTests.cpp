@@ -18,6 +18,7 @@
 #include <doctest/doctest.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -457,6 +458,65 @@ TEST_SUITE("editor_ui.theme") {
         fixture.ui->setDisplayScale(1.0f);
         CHECK(ImGui::GetStyle().WindowPadding.x == doctest::Approx(theme.windowPaddingX));
         fixture.frame(drawWindow);
+    }
+
+    TEST_CASE("the default theme's text has a contrast of at least 4.5 to 1 on the surfaces it is drawn on") {
+        const ThemeTokens theme = defaultDarkTheme();
+        const auto luminance = [](ThemeColor color) {
+            const std::array<float, 4> linear = linearColor(color);
+            return 0.2126f * linear[0] + 0.7152f * linear[1] + 0.0722f * linear[2];
+        };
+        const auto contrast = [&luminance](ThemeColor a, ThemeColor b) {
+            const float first = luminance(a);
+            const float second = luminance(b);
+            return (std::max(first, second) + 0.05f) / (std::min(first, second) + 0.05f);
+        };
+        for (const ThemeColor surface :
+             {theme.background, theme.panel, theme.popup, theme.control, theme.controlHovered, theme.selection}) {
+            CAPTURE(surface.rgb);
+            CHECK(contrast(theme.text, surface) >= 4.5f);
+        }
+        for (const ThemeColor surface : {theme.background, theme.panel, theme.popup}) {
+            CAPTURE(surface.rgb);
+            CHECK(contrast(theme.textDisabled, surface) >= 4.5f);
+            CHECK(contrast(theme.warning, surface) >= 4.5f);
+            CHECK(contrast(theme.error, surface) >= 4.5f);
+        }
+        for (const ThemeColor fill : {theme.accent, theme.accentHovered, theme.accentPressed}) {
+            CAPTURE(fill.rgb);
+            CHECK(contrast(theme.onAccent, fill) >= 4.5f);
+        }
+    }
+
+    TEST_CASE("a primary button's text is in the bold font, and the font goes back after it") {
+        UiFixture fixture;
+        fixture.frame([&] {
+            const ImFont* text = ImGui::GetFont();
+            pushPrimaryButtonStyle(defaultDarkTheme());
+            const ImFont* pushed = ImGui::GetFont();
+            popPrimaryButtonStyle();
+            CHECK(ImGui::GetFont() == text);
+            fixture.ui->pushFont(UiFont::Bold);
+            CHECK(ImGui::GetFont() == pushed);
+            fixture.ui->popFont();
+            CHECK(pushed != text);
+        });
+    }
+
+    TEST_CASE("a selected item keeps the selection colour under the pointer") {
+        UiFixture fixture;
+        fixture.frame([] {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec4 hover = style.Colors[ImGuiCol_HeaderHovered];
+            pushSelectableStyle(true);
+            CHECK(style.Colors[ImGuiCol_HeaderHovered].x == style.Colors[ImGuiCol_Header].x);
+            CHECK(style.Colors[ImGuiCol_HeaderHovered].y == style.Colors[ImGuiCol_Header].y);
+            popSelectableStyle();
+            pushSelectableStyle(false);
+            CHECK(style.Colors[ImGuiCol_HeaderHovered].x == hover.x);
+            popSelectableStyle();
+            CHECK(style.Colors[ImGuiCol_HeaderHovered].x == hover.x);
+        });
     }
 
     TEST_CASE("the fonts load, with the icon font merged into the text fonts") {

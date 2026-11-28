@@ -269,7 +269,7 @@ Rendered renderViewport(rhi::Device& device, const Shot& shot, std::span<const I
                 graph.importTexture({.texture = *target, .desc = targetDesc, .state = &targetState, .writable = true});
             (*panel)->addRenderPasses(graph, **begun);
             (*ui)->addRenderPasses(graph, texture, (*begun)->slot, rhi::LoadOp::Clear,
-                                   {0.0103f, 0.0103f, 0.0116f, 1.0f});
+                                   linearColor((*ui)->theme().background));
             if (frame + 1 == frames.size()) {
                 const rg::Buffer buffer = graph.importBuffer(
                     {.buffer = *readback, .desc = readbackDesc, .state = &readbackState, .writable = true});

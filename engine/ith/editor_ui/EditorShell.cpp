@@ -138,8 +138,14 @@ void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState&
             const std::string label =
                 iconText(control.icon) + "  " + std::string(control.label) + "###" + std::string(control.command);
             ImGui::BeginDisabled(!control.enabled);
+            if (control.primary) {
+                pushPrimaryButtonStyle(state.theme);
+            }
             if (ImGui::Button(label.c_str(), ImVec2(width, 0.0f))) {
                 clicked = control.command;
+            }
+            if (control.primary) {
+                popPrimaryButtonStyle();
             }
             ImGui::EndDisabled();
             ImGui::SetItemTooltip("%s", control.tooltip.c_str());
@@ -392,6 +398,7 @@ std::vector<PlayToolbarControl> playToolbarControls(EditorSession& session, cons
                             .label = label,
                             .icon = choice->icon,
                             .enabled = enabled.hasValue(),
+                            .primary = enabled.hasValue() && command == "ith.play.play",
                             .tooltip = std::move(tooltip)});
     };
     const PlaySession* play = session.play();

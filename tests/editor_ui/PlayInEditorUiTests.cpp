@@ -271,6 +271,9 @@ TEST_SUITE("editor_ui.play") {
         CHECK(control(controls, "Simulate").command == "ith.play.simulate");
         CHECK(control(controls, "Play").tooltip.starts_with("Play (Alt+P)\n"));
         CHECK(control(controls, "Simulate").tooltip.starts_with("Simulate (Alt+S)\n"));
+        // Play alone is the primary button.
+        CHECK(control(controls, "Play").primary);
+        CHECK_FALSE(control(controls, "Simulate").primary);
 
         // An interaction holding a transaction disables Play and Simulate, with the reason.
         {
@@ -278,6 +281,7 @@ TEST_SUITE("editor_ui.play") {
             controls = playToolbarControls(session, keymap);
             CHECK_FALSE(control(controls, "Play").enabled);
             CHECK_FALSE(control(controls, "Simulate").enabled);
+            CHECK_FALSE(control(controls, "Play").primary); // a disabled button never looks primary
             CHECK(control(controls, "Play").tooltip.find("\n") != std::string::npos);
             drag.cancel();
         }
@@ -292,6 +296,7 @@ TEST_SUITE("editor_ui.play") {
         CHECK_FALSE(control(controls, "Step").enabled);
         CHECK(control(controls, "Eject").command == "ith.play.possess_or_eject");
         CHECK(control(controls, "Eject").tooltip.starts_with("Eject (F8)\n"));
+        CHECK(std::ranges::none_of(controls, &PlayToolbarControl::primary));
 
         // Running ejected: Possess.
         run(session, "ith.play.possess_or_eject");
@@ -386,6 +391,9 @@ TEST_SUITE("editor_ui.play") {
         CHECK(playIndicatorColor(PlayIndicator::None, theme) == theme.text);
         CHECK(theme.playActive != theme.playSimulate);
         CHECK(theme.playSimulate != theme.playPaused);
+        // Neither a play state nor the Y axis takes the accent's colour, which means active or selected.
+        CHECK(theme.playActive != theme.accent);
+        CHECK(theme.gizmoAxisY != theme.accent);
 
         CHECK(formatPlayTime(0.0) == "0:00.0");
         CHECK(formatPlayTime(0.19) == "0:00.1");

@@ -55,6 +55,8 @@ struct PlayToolbarControl {
     Icon icon;
     // Whether the command can run now (CommandRegistry::canExecute).
     bool enabled = false;
+    // Drawn as the primary action (an accent fill): Play, while it can run.
+    bool primary = false;
     // The label with the first chord the keymap binds ("Play (Alt+P)"), then, on a second line, the
     // command's tooltip, or why it can't run now.
     std::string tooltip;
@@ -74,8 +76,8 @@ struct EditorShellState {
     bool openSaveLayout = false;
     std::string layoutName;
     bool confirmOverwrite = false;
-    // The colours of the status bar's play chip: the application sets the UI's
-    // (EditorUi::theme()).
+    // The colours of the status bar's play chip and the toolbar's primary button: the application
+    // sets the UI's (EditorUi::theme()).
     ThemeTokens theme = defaultDarkTheme();
     // The identity of the play session whose viewport the shell last made sure is open; 0 for none.
     std::uint64_t playViewportShown = 0;

@@ -146,7 +146,7 @@ Image renderShell(rhi::Device& device) {
             const rg::Texture texture =
                 graph.importTexture({.texture = *target, .desc = targetDesc, .state = &targetState, .writable = true});
             (*ui)->addRenderPasses(graph, texture, (*begun)->slot, rhi::LoadOp::Clear,
-                                   {0.0103f, 0.0103f, 0.0116f, 1.0f});
+                                   linearColor((*ui)->theme().background));
             if (frame + 1 == kFrames) {
                 const rg::Buffer buffer = graph.importBuffer(
                     {.buffer = *readback, .desc = readbackDesc, .state = &readbackState, .writable = true});

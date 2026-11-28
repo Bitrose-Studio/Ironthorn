@@ -959,7 +959,9 @@ void ContentBrowserPanel::drawTreeRow(const ContentFolderRow& row) {
         ImGui::SetNextItemOpen(row.expanded);
     }
     const std::string label = iconText(icons::kFolder) + (rename ? std::string() : " " + row.name);
+    pushSelectableStyle(row.path == m_model->currentFolder());
     const bool open = ImGui::TreeNodeEx("##folder", flags, "%s", label.c_str());
+    popSelectableStyle();
     m_folderRects[row.path] = visibleRectOfItem();
     if (ImGui::IsItemToggledOpen()) {
         m_actions.emplace_back([this, path = row.path, expand = open] { m_model->setExpanded(path, expand); });
@@ -1411,7 +1413,10 @@ void ContentBrowserPanel::drawListRow(const ContentItem& item, bool searching) {
     if (rename) {
         ImGui::SetNextItemAllowOverlap();
     }
-    ImGui::Selectable("##row", m_model->isSelected(key), kListRow);
+    const bool selected = m_model->isSelected(key);
+    pushSelectableStyle(selected);
+    ImGui::Selectable("##row", selected, kListRow);
+    popSelectableStyle();
     if (m_scrollToFocus && m_model->focusItem() == key) {
         ImGui::SetScrollHereY();
         m_scrollToFocus = false;

@@ -26,6 +26,7 @@
 #include <doctest/doctest.h>
 #include <imgui.h>
 
+#include <array>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -197,6 +198,55 @@ TEST_SUITE("editor_ui.panels") {
         fixture.frames(3);
         CHECK(fixture.outliner.emptyRect().has_value());
         CHECK_FALSE(fixture.details.valueRect(kTranslation).has_value());
+    }
+
+    TEST_CASE("Location, Rotation and Scale have a bar on each field in the X, Y and Z axis colours") {
+        constexpr std::string_view kRotation = "ith::LocalTransform.value.rotation";
+        constexpr std::string_view kScale = "ith::LocalTransform.value.scale";
+        const ThemeTokens theme = defaultDarkTheme();
+        PanelFixture fixture;
+        fixture.frames(3);
+        CHECK_FALSE(fixture.details.axisTags(kTranslation).has_value()); // no selection, no bars
+        fixture.create(1, "Cube");
+        fixture.frames(3);
+        const std::array<ThemeColor, 3> colors = {theme.gizmoAxisX, theme.gizmoAxisY, theme.gizmoAxisZ};
+        for (const std::string_view key : {kTranslation, kRotation, kScale}) {
+            CAPTURE(std::string(key));
+            const auto tags = fixture.details.axisTags(key);
+            REQUIRE(tags.has_value());
+            const UiRect value = fixture.value(key);
+            CHECK((*tags)[0].rect.x == value.x);
+            for (std::size_t axis = 0; axis < tags->size(); ++axis) {
+                const DetailsPanel::AxisTag& tag = (*tags)[axis];
+                CHECK(tag.color == colors[axis]);
+                CHECK(tag.rect.width > 0.0f);
+                CHECK(tag.rect.y == value.y);
+                CHECK(tag.rect.height == value.height);
+                // In the third of the row that holds its field.
+                CHECK(tag.rect.x >= value.x + value.width * static_cast<float>(axis) / 3.0f - 1.0f);
+                CHECK(tag.rect.x <= value.x + value.width * static_cast<float>(axis) / 3.0f + 4.0f);
+            }
+        }
+        // Only the three-component values have them: not a component's group row.
+        CHECK_FALSE(fixture.details.axisTags("ith::LocalTransform").has_value());
+
+        // Each bar starts its field: a click just right of the Y bar types into Y.
+        const UiRect bar = (*fixture.details.axisTags(kScale))[1].rect;
+        fixture.click(bar.x + bar.width + 2.0f, bar.centerY());
+        fixture.frames(2);
+        REQUIRE(fixture.ui.ui->wantsTextInput());
+        fixture.step({.type = EventType::TextInput, .text = "3"});
+        fixture.key(Key::Enter);
+        fixture.frames(2);
+        CHECK(fixture.transformOf(1).scale == Vec3{1.0f, 3.0f, 1.0f});
+    }
+
+    TEST_CASE("Details labels its add button Add Component") {
+        PanelFixture fixture;
+        fixture.create(1, "Cube");
+        fixture.frames(3);
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(text.find("Add Component") != std::string::npos);
     }
 
     TEST_CASE("a click in the Outliner selects; a click on the empty space clears the selection") {

@@ -9,12 +9,21 @@
 // the window's display scale, so a 150% display gets 1.5 times larger spacing and text without
 // rebuilding the font atlas.
 //
-// defaultDarkTheme() is a neutral dark theme until the editor theme's values are set.
+// defaultDarkTheme() is the editor's theme: flat, dark grey surfaces with a lime accent. Lime marks
+// primary actions and active states only, so no status, axis or play colour is close to it.
 
 #include <array>
 #include <cstdint>
 
 namespace ith {
+
+// The fonts of the editor (ADR-0029 rule 14), which EditorUi loads in this order. Text and Bold
+// carry the icon font merged in.
+enum class UiFont : std::uint8_t {
+    Text,
+    Bold,
+    Mono,
+};
 
 // An sRGB colour, 0xRRGGBB, with an alpha of 0 to 255.
 struct ThemeColor {
@@ -25,50 +34,56 @@ struct ThemeColor {
 };
 
 struct ThemeTokens {
-    // Surfaces, darkest first: the window behind every panel, panels, raised controls (frames,
-    // buttons, headers), and popups and menus.
-    ThemeColor background{0x1A1A1C};
-    ThemeColor panel{0x232326};
-    ThemeColor control{0x2E2E32};
-    ThemeColor controlHovered{0x3A3A3F};
-    ThemeColor controlActive{0x46464C};
-    ThemeColor popup{0x26262A};
-    ThemeColor border{0x3A3A3F};
-    // Text, and text of disabled controls.
-    ThemeColor text{0xE2E2E5};
-    ThemeColor textDisabled{0x808086};
-    // The accent: the active tab, checks, sliders, selection and focus.
-    ThemeColor accent{0x4C8DDA};
-    ThemeColor accentHovered{0x5E9BE2};
-    ThemeColor selection{0x4C8DDA, 96};
+    // Surfaces: the window behind every panel, which also fills input fields and check boxes;
+    // panels; raised controls (buttons, component headers), hovered and pressed; and popups, menus
+    // and tab bars. Borders outline windows and controls.
+    ThemeColor background{0x151719};
+    ThemeColor panel{0x1C1F22};
+    ThemeColor control{0x292E32};
+    ThemeColor controlHovered{0x32383D};
+    ThemeColor controlActive{0x3A4146};
+    ThemeColor popup{0x222629};
+    ThemeColor border{0x383E43};
+    // Text, and secondary text: hints, notes, read-only values and disabled rows.
+    ThemeColor text{0xD8DADD};
+    ThemeColor textDisabled{0xA1A8AE};
+    // The accent: primary buttons, the active tab, checks, sliders, drop targets and focus.
+    // accentPressed is a pressed primary button, onAccent the text and icons on an accent fill.
+    ThemeColor accent{0xB8E34A};
+    ThemeColor accentHovered{0xC8F05A};
+    ThemeColor accentPressed{0xA0CA36};
+    ThemeColor onAccent{0x151719};
+    // The background of selected rows, tiles, list entries and text.
+    ThemeColor selection{0x34431F};
     // Status colours, for the Output Log and the status bar.
-    ThemeColor warning{0xE0B040};
-    ThemeColor error{0xE05050};
+    ThemeColor warning{0xE6B85C};
+    ThemeColor error{0xE36C6C};
     // The Viewport panel (ADR-0042 rules 18 and 20): the background behind the scene, the grid's
     // minor (1 m) and major (10 m) lines and its X (z = 0) and Z (x = 0) axis lines, and the tint of
     // selected shapes. The alphas of the grid colours are the lines' opacity.
-    ThemeColor viewportBackground{0x2A2A2F};
-    ThemeColor gridMinor{0x6A6A72, 90};
-    ThemeColor gridMajor{0x8A8A94, 170};
-    ThemeColor gridAxisX{0xD84545, 230};
-    ThemeColor gridAxisZ{0x4A78E0, 230};
+    ThemeColor viewportBackground{0x222629};
+    ThemeColor gridMinor{0x59636B, 110};
+    ThemeColor gridMajor{0x747D84, 170};
+    ThemeColor gridAxisX{0xE35D5D, 230};
+    ThemeColor gridAxisZ{0x65A9DC, 230};
     ThemeColor viewportSelection{0xF0A030};
-    // The translate gizmo (ADR-0042 rule 24): its X, Y and Z handles (a plane square takes the
-    // colour of the axis normal to it), and the handle under the pointer or being dragged.
-    ThemeColor gizmoAxisX{0xE8463C};
-    ThemeColor gizmoAxisY{0x5CCB3E};
-    ThemeColor gizmoAxisZ{0x3E7CF0};
+    // The axis colours: the gizmos' X, Y and Z handles (ADR-0042 rule 24; a plane square takes the
+    // colour of the axis normal to it) and the bars on Details' X, Y and Z fields; and the gizmo
+    // handle under the pointer or being dragged. The Y green leans to blue, away from the accent.
+    ThemeColor gizmoAxisX{0xE35D5D};
+    ThemeColor gizmoAxisY{0x3FBF6F};
+    ThemeColor gizmoAxisZ{0x65A9DC};
     ThemeColor gizmoHovered{0xFFD94A};
     // Play In Editor (ADR-0053 decision 4, docs/specs/play-in-editor.md 3.13): the play viewport's
     // border and label and the status bar's chip while running possessed (Playing), running ejected
     // (Simulating) and paused (Paused).
-    ThemeColor playActive{0x3FB950};
-    ThemeColor playSimulate{0x3DA5E0};
-    ThemeColor playPaused{0xE3A33B};
+    ThemeColor playActive{0xC678DD};
+    ThemeColor playSimulate{0x65A9DC};
+    ThemeColor playPaused{0xE6B85C};
 
     // The base type size, and the monospace size, in units.
-    float fontSize = 14.0f;
-    float monoFontSize = 13.0f;
+    float fontSize = 13.0f;
+    float monoFontSize = 12.0f;
     // Padding inside windows, frames (controls) and between items, horizontal then vertical.
     float windowPaddingX = 8.0f;
     float windowPaddingY = 8.0f;
@@ -80,17 +95,17 @@ struct ThemeTokens {
     float scrollbarSize = 12.0f;
     // Corner radii.
     float windowRounding = 0.0f;
-    float frameRounding = 3.0f;
-    float popupRounding = 3.0f;
-    float tabRounding = 3.0f;
+    float frameRounding = 4.0f;
+    float popupRounding = 4.0f;
+    float tabRounding = 4.0f;
     // Border widths of windows and frames; 0 draws none.
     float windowBorder = 1.0f;
-    float frameBorder = 0.0f;
+    float frameBorder = 1.0f;
 
     friend bool operator==(const ThemeTokens&, const ThemeTokens&) = default;
 };
 
-// The neutral dark theme the editor uses by default.
+// The dark theme the editor uses by default.
 [[nodiscard]] inline ThemeTokens defaultDarkTheme() {
     return {};
 }
@@ -108,5 +123,19 @@ struct ThemeTokens {
 // the DPI font scale. Call it at start-up and on WindowDisplayScaleChanged.
 // Preconditions (asserted): an ImGui context exists (EditorUi owns it); `displayScale` is positive.
 void applyTheme(const ThemeTokens& theme, float displayScale);
+
+// Colours the buttons drawn until popPrimaryButtonStyle() as a primary action: an accent fill and
+// outline with onAccent text in the SemiBold font. For enabled buttons only; a disabled one keeps
+// the normal style.
+// Preconditions: inside a UI frame of EditorUi, whose fonts are loaded (asserted); every push is
+// popped in the same window.
+void pushPrimaryButtonStyle(const ThemeTokens& theme);
+void popPrimaryButtonStyle();
+
+// For the one tree node or Selectable drawn until popSelectableStyle(): when `selected`, it keeps
+// the selection colour under the pointer instead of the hover colour. Preconditions: inside a UI
+// frame; every push is popped in the same window.
+void pushSelectableStyle(bool selected);
+void popSelectableStyle();
 
 } // namespace ith

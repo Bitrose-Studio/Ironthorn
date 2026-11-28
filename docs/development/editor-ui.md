@@ -246,9 +246,26 @@ caller, so registering or importing the same RHI texture again must start from t
   ImGui's style, sizes times the display scale (ImGui rounds them down to whole pixels), and sets
   the DPI font scale. `EditorUi::setDisplayScale` applies it again on
   `WindowDisplayScaleChanged`; fonts follow without rebuilding the atlas, since ImGui rasterizes
-  glyphs on demand. `defaultDarkTheme()` is a neutral dark theme until the editor theme sets its
-  values. Besides ImGui's colours, the tokens hold the viewport's, the gizmo's and Play In Editor's
-  (`playActive`, `playSimulate`, `playPaused`).
+  glyphs on demand. Besides ImGui's colours, the tokens hold the viewport's, the gizmo's and Play In
+  Editor's (`playActive`, `playSimulate`, `playPaused`).
+- **The look** (`defaultDarkTheme()`): flat dark grey surfaces, 4 px corners, 1 px borders on
+  windows and controls, 13 px text and 12 px monospace, and one lime accent (`#B8E34A`). The accent
+  means "primary or active": primary buttons, the focused tab's overline, check marks, drop targets
+  and focus. Selected tree rows, list rows, tiles, combo choices and text take `selection`
+  (`#34431F`, a dark lime) and keep it under the pointer. No status, axis or play colour is close
+  to the accent: Playing is violet (`#C678DD`), Simulating blue, Paused amber, and the axes are red
+  (`#E35D5D`), a bluish green (`#3FBF6F`) and blue (`#65A9DC`). A test keeps a contrast of at least
+  4.5 to 1 for text on `background`, `panel`, `popup`, `control`, `controlHovered` and `selection`;
+  for `textDisabled`, `warning` and `error` on `background`, `panel` and `popup`; and for `onAccent`
+  on the three accent fills.
+- **Primary buttons**: `pushPrimaryButtonStyle(theme)` / `popPrimaryButtonStyle()` draw an enabled
+  button with an accent fill and `onAccent` SemiBold text: the toolbar's Play and Details' Add
+  Component. A disabled one keeps the normal style.
+- **Selection colour is ImGui's `Header`**: tree rows, list rows and combo choices are drawn
+  between `pushSelectableStyle(selected)` and `popSelectableStyle()`, which keeps a selected one's
+  colour under the pointer. An open menu's title takes `Header` too, and a header that is not a
+  selection (Details' component groups) pushes
+  its own colour.
 - **Fonts**: Inter Regular and SemiBold for text (`UiFont::Text`, `UiFont::Bold`) and JetBrains
   Mono for code and logs (`UiFont::Mono`), read with the engine's file API from the `fonts/` folder
   next to the executable and handed to ImGui from memory. `EditorUi::pushFont`/`popFont` select
@@ -365,12 +382,17 @@ selection.
 
 `DetailsPanel` draws `DetailsModel`.
 
-- **Header.** The name field (disabled when more than one entity is selected, as in Unreal), the
-  Enabled check box, and **Add**, a searchable list of the component types the selection can
-  take, grouped by category.
+- **Header.** The name field (disabled when more than one entity is selected) and
+  the Enabled check box; below them **Add Component**, a primary button opening a searchable list of
+  the component types the selection can take, grouped by category.
 - **Rows.** Each component is a framed group with a Remove button. Below it come its properties:
   a name, with the field's tooltip, and a value editor. A row that isn't at its default value has
   a Reset to Default button.
+
+Each of the three fields of a `Vec3`, `DVec3` or `Quat` editor has a bar on its left edge in the
+theme's `gizmoAxisX`, `gizmoAxisY` or `gizmoAxisZ`, the colours of the gizmo's handles; on a colour
+stored as a `Vec3` (`ShapeRenderer::color`) they read as red, green and blue. `axisTags` tells tests
+what was drawn.
 
 Editors are found by the value's type id, then by its kind:
 
@@ -778,7 +800,8 @@ keymap and automation share one path.
 
 - **The main toolbar** (`EditorShell.h`, `playToolbarControls`): without a session Play and
   Simulate; with one Stop, Pause or Resume, Step and Eject or Possess, left to right. Every button
-  has one width, so Stop lands where Play was. Each runs its command without arguments as a user's
+  has one width, so Stop lands where Play was. Play is the primary button while it can run
+  (`PlayToolbarControl::primary`). Each runs its command without arguments as a user's
   gesture (`CommandRegistry::invoke`); one whose command can't run now is disabled, so Step is
   enabled only while paused, and Play and Simulate are disabled while a level opens or an
   interaction is open. The tooltip names the control with its chord ("Play (Alt+P)"), then the
@@ -810,7 +833,8 @@ keymap and automation share one path.
   them. The context menu offers Keep Simulation Changes instead of Add Shape.
 - **Details** shows the play selection under "Game world · changes are lost on Stop. Keep
   Simulation Changes keeps them." (`kDetailsPlayNote`). Values stay editable (a drag previews and Esc
-  cancels it, recording nothing); the name, the Enabled check box, Add and Remove are disabled. A
+  cancels it, recording nothing); the name, the Enabled check box, Add Component and Remove are
+  disabled. A
   drag that Play or Stop cut off (the model drops its edit with the world) changes nothing until
   its release, so its rest never writes into the other world.
 - **Keep Simulation Changes** (`kKeepSimulationChanges` in `PlaySession.h`) is the Edit menu's last
@@ -957,8 +981,10 @@ and 1 when it failed.
   flying) and the warp back before it ends, in order, through a recording host; the renderer on the
   null device (atlas creation and partial updates, a growing atlas destroying its old texture,
   upload buffer growth, scissor clamping, recorded commands, user textures and their shared
-  scene/UI graph imports, stale-id handling, released GPU objects); the theme and fonts; the
-  shell's menus, chords and status; the icons against `codepoints.json`; the shader source; the
+  scene/UI graph imports, stale-id handling, released GPU objects); the theme, its text contrast
+  and the fonts; Details' axis bars (one per field, in axis order, each starting its field) and its
+  Add Component label; the shell's menus, chords, status and which button is primary; the icons
+  against `codepoints.json`; the shader source; the
   idle policy; the Viewport panel (`ViewportPanelTests.cpp`: registration and the default layout's
   central stack, the colour target and its user texture following the image's size at framebuffer
   scales 1 and 2, the redraw rule over ten idle frames and after each kind of change, no passes

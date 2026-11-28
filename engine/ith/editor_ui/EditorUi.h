@@ -124,13 +124,6 @@ private:
     bool m_relativeModeFailed = false;
 };
 
-// The fonts of the editor (ADR-0029 rule 14). Text and Bold carry the icon font merged in.
-enum class UiFont : std::uint8_t {
-    Text,
-    Bold,
-    Mono,
-};
-
 // The font files EditorUi loads from EditorUiDesc::fontDirectory, by UiFont, then the icon font.
 inline constexpr std::array<std::string_view, 3> kEditorFontFiles = {"Inter-Regular.ttf", "Inter-SemiBold.ttf",
                                                                      "JetBrainsMono-Regular.ttf"};

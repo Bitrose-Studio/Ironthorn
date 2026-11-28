@@ -33,24 +33,28 @@ void setColors(ImGuiStyle& style, const ThemeTokens& theme) {
     set(ImGuiCol_PopupBg, theme.popup);
     set(ImGuiCol_Border, theme.border);
     set(ImGuiCol_BorderShadow, withAlpha(theme.border, 0));
-    set(ImGuiCol_FrameBg, theme.control);
-    set(ImGuiCol_FrameBgHovered, theme.controlHovered);
-    set(ImGuiCol_FrameBgActive, theme.controlActive);
-    set(ImGuiCol_TitleBg, theme.background);
-    set(ImGuiCol_TitleBgActive, theme.panel);
-    set(ImGuiCol_TitleBgCollapsed, theme.background);
+    set(ImGuiCol_FrameBg, theme.background);
+    set(ImGuiCol_FrameBgHovered, theme.control);
+    set(ImGuiCol_FrameBgActive, theme.controlHovered);
+    set(ImGuiCol_TitleBg, theme.popup);
+    set(ImGuiCol_TitleBgActive, theme.popup);
+    set(ImGuiCol_TitleBgCollapsed, theme.popup);
     set(ImGuiCol_MenuBarBg, theme.panel);
     set(ImGuiCol_ScrollbarBg, withAlpha(theme.background, 0));
     set(ImGuiCol_ScrollbarGrab, theme.control);
     set(ImGuiCol_ScrollbarGrabHovered, theme.controlHovered);
     set(ImGuiCol_ScrollbarGrabActive, theme.controlActive);
     set(ImGuiCol_CheckMark, theme.accent);
+    set(ImGuiCol_CheckboxSelectedBg, theme.background);
     set(ImGuiCol_SliderGrab, theme.accent);
     set(ImGuiCol_SliderGrabActive, theme.accentHovered);
     set(ImGuiCol_Button, theme.control);
     set(ImGuiCol_ButtonHovered, theme.controlHovered);
     set(ImGuiCol_ButtonActive, theme.controlActive);
-    set(ImGuiCol_Header, theme.control);
+    // Header colours selected items (tree rows, list entries, combo choices) and, as intended, the
+    // title of an open menu; a header that is not a selection (Details' component groups) pushes its
+    // own.
+    set(ImGuiCol_Header, theme.selection);
     set(ImGuiCol_HeaderHovered, theme.controlHovered);
     set(ImGuiCol_HeaderActive, theme.controlActive);
     set(ImGuiCol_Separator, theme.border);
@@ -60,15 +64,16 @@ void setColors(ImGuiStyle& style, const ThemeTokens& theme) {
     set(ImGuiCol_ResizeGripHovered, theme.accentHovered);
     set(ImGuiCol_ResizeGripActive, theme.accent);
     set(ImGuiCol_InputTextCursor, theme.text);
-    set(ImGuiCol_Tab, theme.background);
+    set(ImGuiCol_Tab, theme.popup);
     set(ImGuiCol_TabHovered, theme.controlHovered);
     set(ImGuiCol_TabSelected, theme.panel);
     set(ImGuiCol_TabSelectedOverline, theme.accent);
-    set(ImGuiCol_TabDimmed, theme.background);
+    set(ImGuiCol_TabDimmed, theme.popup);
     set(ImGuiCol_TabDimmedSelected, theme.panel);
     set(ImGuiCol_TabDimmedSelectedOverline, withAlpha(theme.accent, 0));
     set(ImGuiCol_DockingPreview, withAlpha(theme.accent, 160));
     set(ImGuiCol_DockingEmptyBg, theme.background);
+    set(ImGuiCol_PlotHistogram, theme.warning); // the Content Browser's problem badge
     set(ImGuiCol_TableHeaderBg, theme.control);
     set(ImGuiCol_TableBorderStrong, theme.border);
     set(ImGuiCol_TableBorderLight, theme.border);
@@ -130,6 +135,34 @@ void applyTheme(const ThemeTokens& theme, float displayScale) {
     style.ScaleAllSizes(displayScale);
     style.FontSizeBase = theme.fontSize;
     style.FontScaleDpi = displayScale;
+}
+
+void pushPrimaryButtonStyle(const ThemeTokens& theme) {
+    ImGui::PushStyleColor(ImGuiCol_Button, toImGui(theme.accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImGui(theme.accentHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, toImGui(theme.accentPressed));
+    ImGui::PushStyleColor(ImGuiCol_Border, toImGui(theme.accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, toImGui(theme.onAccent));
+    // SemiBold at the current size: dark text on the light fill blends thinner than light on dark.
+    // EditorUi adds its fonts in UiFont's order.
+    const ImVector<ImFont*>& fonts = ImGui::GetIO().Fonts->Fonts;
+    const int bold = static_cast<int>(UiFont::Bold);
+    ITH_ASSERT_MSG(bold < fonts.Size, "the primary button style needs the editor UI's fonts");
+    ImGui::PushFont(fonts[bold], 0.0f);
+}
+
+void popPrimaryButtonStyle() {
+    ImGui::PopFont();
+    ImGui::PopStyleColor(5);
+}
+
+void pushSelectableStyle(bool selected) {
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
+                          ImGui::GetStyleColorVec4(selected ? ImGuiCol_Header : ImGuiCol_HeaderHovered));
+}
+
+void popSelectableStyle() {
+    ImGui::PopStyleColor();
 }
 
 } // namespace ith

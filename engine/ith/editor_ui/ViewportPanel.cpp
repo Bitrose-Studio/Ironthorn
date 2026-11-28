@@ -796,12 +796,14 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     if (ImGui::BeginCombo("##snap_step", drawn.snapLabel.c_str())) {
         for (const float step : snapPresets(tool)) {
             const bool current = std::abs(step - shown) <= step * 1e-4f;
+            pushSelectableStyle(current);
             if (ImGui::Selectable(snapStepLabel(tool, step).c_str(), current)) {
                 Value args = Value::object();
                 args.set("tool", Value::string(std::string(toolName(tool))));
                 args.set("step", Value::real(step));
                 run(session, "ith.viewport.set_snap", args);
             }
+            popSelectableStyle();
         }
         ImGui::EndCombo();
     }

@@ -660,7 +660,7 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     ith::registerViewport(session.panels(), **viewportPanel);
     ith::OutlinerPanel outliner(session);
     ith::registerOutliner(session, outliner);
-    ith::DetailsPanel details(session);
+    ith::DetailsPanel details(session, ui.theme());
     ith::registerDetails(session.panels(), details);
     ith::registerContentBrowser(session, contentBrowser);
     ith::OutputLog outputLog(logHistory, ui.theme());

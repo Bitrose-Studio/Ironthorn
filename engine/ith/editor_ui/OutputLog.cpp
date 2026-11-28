@@ -71,10 +71,17 @@ std::vector<const LogEntry*> OutputLog::visible() const {
 
 void OutputLog::draw() {
     update();
-    int filter = static_cast<int>(m_filter);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::Combo("##level", &filter, kFilterNames.data(), static_cast<int>(kFilterNames.size()))) {
-        m_filter = static_cast<OutputLogFilter>(filter);
+    if (ImGui::BeginCombo("##level", kFilterNames[static_cast<std::size_t>(m_filter)])) {
+        for (std::size_t i = 0; i < kFilterNames.size(); ++i) {
+            const bool selected = static_cast<std::size_t>(m_filter) == i;
+            pushSelectableStyle(selected);
+            if (ImGui::Selectable(kFilterNames[i], selected)) {
+                m_filter = static_cast<OutputLogFilter>(i);
+            }
+            popSelectableStyle();
+        }
+        ImGui::EndCombo();
     }
     ImGui::SameLine();
     std::array<char, 256> search{};

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -155,11 +156,46 @@ bool isElementOfVector(const DetailsRow& row) {
 
 } // namespace
 
-DetailsPanel::DetailsPanel(EditorSession& session) : m_session(&session), m_model(session) {}
+DetailsPanel::DetailsPanel(EditorSession& session, const ThemeTokens& theme)
+    : m_session(&session), m_theme(theme), m_model(session) {}
 
 std::optional<UiRect> DetailsPanel::valueRect(std::string_view key) const {
     const auto found = m_values.find(std::string(key));
     return found != m_values.end() ? std::optional<UiRect>(found->second) : std::nullopt;
+}
+
+std::optional<std::array<DetailsPanel::AxisTag, 3>> DetailsPanel::axisTags(std::string_view key) const {
+    const auto found = m_axisTags.find(std::string(key));
+    return found != m_axisTags.end() ? std::optional<std::array<AxisTag, 3>>(found->second) : std::nullopt;
+}
+
+// ImGui's own markers (ImGuiSliderFlags_ColorMarkers) are not used: their colours are hard-coded
+// pure red, green and blue, and the setter of a per-item colour is internal.
+// The fields of DragScalarN and DragFloat3 split their group's width as PushMultiItemsWidths does:
+// ItemInnerSpacing apart, the field boundaries truncated thirds of what is left.
+void DetailsPanel::drawAxisTags(const std::string& key) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    const float gap = style.ItemInnerSpacing.x;
+    const float fields = max.x - min.x - gap * 2.0f;
+    const std::array<ThemeColor, 3> colors = {m_theme.gizmoAxisX, m_theme.gizmoAxisY, m_theme.gizmoAxisZ};
+    std::array<AxisTag, 3> tags;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (std::size_t axis = 0; axis < tags.size(); ++axis) {
+        const auto index = static_cast<float>(axis);
+        const float left = min.x + std::trunc(fields * index / 3.0f) + gap * index;
+        const float right = min.x + std::trunc(fields * (index + 1.0f) / 3.0f) + gap * index;
+        tags[axis] = {.rect = {.x = left, .y = min.y, .width = style.ColorMarkerSize, .height = max.y - min.y},
+                      .color = colors[axis]};
+        const std::array<float, 4> color = srgbColor(colors[axis]);
+        // The field's own rounded shape, clipped to the bar's width.
+        draw->PushClipRect({left, min.y}, {left + style.ColorMarkerSize, max.y}, true);
+        draw->AddRectFilled({left, min.y}, {right, max.y},
+                            ImGui::GetColorU32(ImVec4(color[0], color[1], color[2], color[3])), style.FrameRounding);
+        draw->PopClipRect();
+    }
+    m_axisTags[key] = tags;
 }
 
 void DetailsPanel::draw() {
@@ -173,6 +209,7 @@ void DetailsPanel::draw() {
     }
     m_model.update();
     m_values.clear();
+    m_axisTags.clear();
     if (m_session->play() != nullptr) {
         ImGui::TextDisabled("%.*s", static_cast<int>(kDetailsPlayNote.size()), kDetailsPlayNote.data());
     }
@@ -237,19 +274,25 @@ void DetailsPanel::drawHeader() {
         enabledTip = "Enabled can't change while playing";
     }
     ImGui::SetItemTooltip("%s", enabledTip);
-    ImGui::SameLine();
     ImGui::BeginDisabled(playing);
     drawAddComponent();
     ImGui::EndDisabled();
 }
 
 void DetailsPanel::drawAddComponent() {
-    const std::string label = iconText(icons::kPlus) + "  Add";
-    if (ImGui::Button(label.c_str())) {
+    const std::string label = iconText(icons::kPlus) + "  Add Component";
+    const bool primary = m_session->play() == nullptr;
+    if (primary) {
+        pushPrimaryButtonStyle(m_theme);
+    }
+    const bool pressed = ImGui::Button(label.c_str());
+    if (primary) {
+        popPrimaryButtonStyle();
+    }
+    if (pressed) {
         m_componentSearch.clear();
         ImGui::OpenPopup("##add_component");
     }
-    ImGui::SetItemTooltip("Add Component");
     if (!ImGui::BeginPopup("##add_component")) {
         return;
     }
@@ -306,7 +349,10 @@ void DetailsPanel::drawRow(std::size_t index) {
         if (row.expandable) {
             ImGui::SetNextItemOpen(row.expanded);
         }
+        // A component's header is not a selection: the raised control colour, not ImGuiCol_Header's.
+        ImGui::PushStyleColor(ImGuiCol_Header, ImGui::GetStyleColorVec4(ImGuiCol_Button));
         const bool open = ImGui::TreeNodeEx("##node", flags, "%s", row.label.c_str());
+        ImGui::PopStyleColor();
         if (ImGui::IsItemToggledOpen()) {
             toggled = open;
         }
@@ -464,10 +510,13 @@ DetailsPanel::EditEvents drawEnum(const TypeInfo& type, void* value, bool mixed)
     if (ImGui::BeginCombo("##value", preview.c_str())) {
         for (const EnumeratorInfo& enumerator : type.enumerators) {
             const std::string name = displayNameOf(enumerator.name);
-            if (ImGui::Selectable(name.c_str(), !mixed && enumerator.value == current)) {
+            const bool selected = !mixed && enumerator.value == current;
+            pushSelectableStyle(selected);
+            if (ImGui::Selectable(name.c_str(), selected)) {
                 writeEnumValue(type, value, enumerator.value);
                 events.set = true;
             }
+            popSelectableStyle();
         }
         ImGui::EndCombo();
     }
@@ -498,6 +547,7 @@ DetailsPanel::EditEvents DetailsPanel::drawRotation(const DetailsRow& row, Quat&
         value = quatFromEulerDegrees(euler);
     }
     const EditEvents events = dragEvents(changed);
+    drawAxisTags(row.key);
     if (events.deactivated) {
         m_eulerKey.clear();
     }
@@ -511,8 +561,12 @@ DetailsPanel::EditEvents DetailsPanel::drawEditor(const DetailsRow& row, const T
         return drawRotation(row, *static_cast<Quat*>(value), mixed);
     }
     if (isVectorType(type)) {
-        return dragEvents(
+        const EditEvents events = dragEvents(
             dragNumbers(type.fields.front().type(), value, static_cast<int>(type.fields.size()), row.field, mixed));
+        if (type.id == typeOf<Vec3>().id || type.id == typeOf<DVec3>().id) {
+            drawAxisTags(row.key);
+        }
+        return events;
     }
     if (type.id == typeOf<AssetRef>().id || type.id == typeOf<SoftAssetRef>().id) {
         drawAssetRef(type, value, mixed);
@@ -600,16 +654,22 @@ DetailsPanel::EditEvents DetailsPanel::drawEntity(const DetailsRow& /*row*/, Ent
     if (ImGui::InputTextWithHint("##search", "Search by name", search.data(), search.size())) {
         m_entitySearch = search.data();
     }
-    if (ImGui::Selectable("None", !mixed && value.isNull())) {
+    const bool none = !mixed && value.isNull();
+    pushSelectableStyle(none);
+    if (ImGui::Selectable("None", none)) {
         value = Entity();
         events.set = true;
     }
+    popSelectableStyle();
     for (const EntityChoice& choice : m_model.entityChoices(m_entitySearch)) {
         const std::string label = choice.label + "###" + choice.id.toString();
-        if (ImGui::Selectable(label.c_str(), !mixed && m_model.entityOf(choice.id) == value)) {
+        const bool selected = !mixed && m_model.entityOf(choice.id) == value;
+        pushSelectableStyle(selected);
+        if (ImGui::Selectable(label.c_str(), selected)) {
             value = m_model.entityOf(choice.id);
             events.set = true;
         }
+        popSelectableStyle();
         ImGui::SetItemTooltip("%s", choice.id.toString().c_str());
     }
     ImGui::EndCombo();

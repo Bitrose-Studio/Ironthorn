@@ -237,8 +237,9 @@ void OutlinerPanel::drawNode(const TreeRow& row, const OutlinerEntry& entry) {
     const std::uint64_t key = m_model.tree().items()[row.item].key;
     const bool selected = m_model.tree().isSelected(key);
     // NOLINTBEGIN(bugprone-signed-bitwise): ImGui's flags are int enums
-    ImGuiTreeNodeFlags flags =
-        ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    // FramePadding makes the node as tall as the row's check box, so the selection fills the row.
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow |
+                               ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding;
     if (!row.hasChildren) {
         flags |= ImGuiTreeNodeFlags_Leaf;
     }
@@ -249,7 +250,9 @@ void OutlinerPanel::drawNode(const TreeRow& row, const OutlinerEntry& entry) {
     if (row.hasChildren) {
         ImGui::SetNextItemOpen(row.expanded);
     }
+    pushSelectableStyle(selected);
     const bool open = ImGui::TreeNodeEx("##node", flags, "%s", entry.label.c_str());
+    popSelectableStyle();
     if (entry.spawned) {
         m_spawnedRows.push_back(rectOfItem());
     } else {

@@ -18,12 +18,16 @@
 // | integers, float, double | drag field, limited to the field's Min and Max |
 // | std::string | text field, set when it loses focus or on Enter |
 // | enums | combo box |
-// | Vec2/3/4, IVec, UVec, DVec3 | one drag field per component, limited to Min and Max |
-// | Quat | X, Y and Z in degrees (DetailsModel's eulerDegrees) |
+// | Vec2/3/4, IVec, UVec, DVec3 | one drag field per component, limited to Min and Max; Vec3 and DVec3 with axis bars |
+// | Quat | X, Y and Z in degrees (DetailsModel's eulerDegrees), with axis bars |
 // | Entity | a combo box with a search field over the entities by name, and None |
 // | AssetRef, SoftAssetRef, Uuid | the id, read-only for now |
 // | std::optional | a check box for present, and the value's editor |
 // | std::vector, std::array, structs | a row that expands into its elements or fields; vectors have Add and Clear, their elements Remove |
+//
+// Add Component is a primary button (Theme.h) while it can be used. Each of the three fields of a
+// Vec3, DVec3 or rotation has a bar on its left edge in the theme's gizmoAxisX, gizmoAxisY or
+// gizmoAxisZ, first field to last; on a colour stored as a Vec3 they read as red, green and blue.
 //
 // A drag field is one interaction (DetailsModel::beginEdit, previewValue each frame, commitEdit
 // when released): the world changes live and the drag is one undo entry; Esc cancels it. Check
@@ -33,10 +37,12 @@
 //
 // While playing (ADR-0053 decision 13, docs/specs/play-in-editor.md 3.8) it shows the play
 // selection in the game world, under the note kDetailsPlayNote. Values stay editable (drags preview
-// and Esc cancels, recording nothing); the name, the Enabled check box, Add and Remove are disabled.
+// and Esc cancels, recording nothing); the name, the Enabled check box, Add Component and Remove are
+// disabled.
 
 #include "ith/editor_core/DetailsModel.h"
 #include "ith/editor_ui/EditorUi.h"
+#include "ith/editor_ui/Theme.h"
 #include "ith/math/Types.h"
 
 #include <array>
@@ -56,8 +62,15 @@ inline constexpr std::string_view kDetailsPlayNote =
 
 class DetailsPanel {
 public:
-    // `session` must outlive the panel.
-    explicit DetailsPanel(EditorSession& session);
+    // The bar on the left edge of one axis field.
+    struct AxisTag {
+        UiRect rect;
+        ThemeColor color;
+    };
+
+    // `session` must outlive the panel. `theme` (copied) colours the axis bars and Add Component;
+    // pass the UI's (EditorUi::theme()).
+    explicit DetailsPanel(EditorSession& session, const ThemeTokens& theme = defaultDarkTheme());
 
     // Draws the panel's content inside its window. Main thread, inside a UI frame.
     void draw();
@@ -67,6 +80,10 @@ public:
     // Where the last draw put the value editor of the row with `key` (DetailsRow::key), or nullopt
     // when it wasn't drawn.
     [[nodiscard]] std::optional<UiRect> valueRect(std::string_view key) const;
+
+    // The axis bars the last draw put on the fields of the row with `key`, X first, or nullopt when
+    // it drew none (another type, or a row that wasn't drawn).
+    [[nodiscard]] std::optional<std::array<AxisTag, 3>> axisTags(std::string_view key) const;
 
     // What a value editor did in a frame (DetailsPanel.cpp).
     struct EditEvents;
@@ -84,10 +101,14 @@ private:
     EditEvents drawOptional(const DetailsRow& row, const TypeInfo& type, void* value, bool mixed);
     EditEvents drawText(const DetailsRow& row, std::string& value, bool mixed);
     EditEvents drawEntity(const DetailsRow& row, Entity& value, bool mixed);
+    // Draws the axis bars over the three fields of the item just drawn, on the row keyed `key`.
+    void drawAxisTags(const std::string& key);
 
     EditorSession* m_session;
+    ThemeTokens m_theme;
     DetailsModel m_model;
     std::unordered_map<std::string, UiRect> m_values;
+    std::unordered_map<std::string, std::array<AxisTag, 3>> m_axisTags;
     // The text field being edited and its text, kept while it is active.
     std::string m_textKey;
     std::array<char, 1024> m_text{};
