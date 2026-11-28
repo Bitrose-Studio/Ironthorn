@@ -402,9 +402,10 @@ panel is open or not: the `camera`, the `gameView` flag and the image rectangle 
 (`imagePosition`, `imageSize` in window pixels; `aspect()` is 1 until the panel has drawn) and
 whether the image is hovered with nothing on top of it (`imageHovered`), the last `click` on
 the image that the panel hasn't taken yet (see [Click picking](#click-picking)), and the gizmo
-handle a drag in it holds (`gizmoDrag`, see [Translate gizmo](#translate-gizmo)). Next to
-them is one editor-wide state: the transform tool (translate at first), the gizmo space (world),
-a snapping toggle and step per tool (`snap(tool)` and `setSnap(tool, enabled, step)`,
+handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab and angle in `gizmoRing` and
+`gizmoAngle`, see [Gizmos](#gizmos)). Next to them is one editor-wide state: the transform tool
+(translate at first), the gizmo space (world), a snapping toggle and step per tool (`snap(tool)`
+and `setSnap(tool, enabled, step)`,
 [ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 17: translate on at
 0.1 m, rotate on at 10°, kept in radians, and scale on at 0.25) and the selected viewport, where
 Play In Editor starts (`selected()`, the last one a press on its image went to). Panels draw the
@@ -523,7 +524,7 @@ Alt at the press decide the gesture:
 | Alt + RMB | Dolly toward the pivot |
 | Alt + LMB | Orbit around the pivot |
 | MMB | Pan |
-| LMB, with or without Alt, on a gizmo handle | A gizmo drag ([Translate gizmo](#translate-gizmo)); checked first |
+| LMB, with or without Alt, on a gizmo handle | A gizmo drag ([Gizmos](#gizmos)); checked first |
 | LMB | A click candidate: a click picks ([Click picking](#click-picking)) |
 | The wheel, without a drag | Dolly by steps |
 
@@ -580,7 +581,7 @@ gizmo drag (removing the copies of an Alt drag), and drops every viewport's wait
 held press's candidate (ADR-0047 item 2). The batch counts as a whole: a real release just before
 the focus loss in the same batch is cancelled too.
 
-The translate gizmo hit-tests its handles at the press first ([Translate gizmo](#translate-gizmo)).
+The gizmo hit-tests its handles at the press first ([Gizmos](#gizmos)).
 Only a press that misses them, or lands on the pivot itself, stays a click candidate.
 
 `ViewportPick.h` holds the GPU-free half (ADR-0042 rules 21 and 22):
@@ -600,11 +601,13 @@ Only a press that misses them, or lands on the pivot itself, stays a click candi
 | An entity without a `StableId` (ADR-0037 rule 5; spawned during play) | Nothing | Nothing | Nothing |
 | While playing, an entity whose stable id the game world doesn't have | Nothing | Nothing | Nothing |
 
-### Translate gizmo
+### Gizmos
 
-The translate gizmo ([ADR-0042](../decisions/0042-editor-viewport.md) rules 23 to 26) has two
-headless halves: the pure math in `Gizmo.h`, and the session side in `ViewportGizmo.h`, which the
-viewport consumer runs. The editor UI only draws it ([editor UI](editor-ui.md#viewport)).
+The translate gizmo ([ADR-0042](../decisions/0042-editor-viewport.md) rules 23 to 26) and the
+rotate gizmo ([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 1 to
+9) have two headless halves: the pure math in `Gizmo.h`, and the session side in
+`ViewportGizmo.h`, which the viewport consumer runs. The editor UI only draws them
+([editor UI](editor-ui.md#viewport)). The scale tool shows no gizmo yet.
 
 **The math** (`Gizmo.h`; pure, thread-safe). Pixels are image pixels: window pixels from the
 image's top-left corner.
@@ -638,35 +641,77 @@ image's top-left corner.
 - `snapGizmo(delta, frame, step)` rounds each component along the frame's axes to the step, so
   snapping happens in gizmo space.
 
-**The session side** (`ViewportGizmo.h`). `viewportGizmo(session, state, displayScale)` is the
-gizmo a viewport shows, or none: it needs the Translate tool, a live primary selected entity, no
-game view, an image with area, and a level that is neither playing nor being opened. It is also
-hidden while another interaction's transaction is open (a Details field being typed into), since
-a drag would be refused; a gizmo drag's own transaction keeps it shown. It sits at
-the primary's world position (`World::worldMatrixOf`, so it follows a drag at once) with the axes
-of `Viewports::gizmoSpace()`.
+The rotate gizmo's math, in the same header:
 
-`GizmoDrag` is one drag, one transaction named "Translate" (ADR-0037 rule 6, the Details
-pattern):
+- `layoutGizmoRings(camera, imageSize, frame, radiusPixels)` places three rings, X, Y and Z, each in
+  the plane normal to its axis and `radiusPixels` in radius at the pivot's depth
+  (`kGizmoArrowLength`, 100 points, times the display scale), sampled at `kGizmoRingPoints` (64).
+  Ring `axis` starts at its first axis of `gizmoRingAxes(axis)` (X: Y and Z, Y: Z and X, Z: X and
+  Y) and runs toward its second. Each segment is a `GizmoRingPart`: `Back` when its middle lies
+  beyond the plane through the pivot facing the camera (drawn at `kGizmoFaintOpacity`, 25 %, never
+  grabbed; a ring facing the camera is all front), `Front` where the sine of its tangent's angle to
+  the view direction is at most `kGizmoHiddenFacing` (0.1: the ends of a ring seen edge-on, drawn
+  opaque, not grabbed), `Grabbable` otherwise, and `Hidden` when an end is behind the near plane.
+  Rings never fade, so the yaw ring works at eye level. Each segment also has a `nearness`, how far
+  its middle lies toward the camera. No layout when the pivot is behind the near plane or the
+  ring's radius in the world isn't finite and positive.
+- `hitGizmoRings(layout, pixel, tolerance)` is the ring of the nearest `Grabbable` segment within
+  the tolerance. The pivot (within the tolerance of the centre, where edge-on rings cross it), the
+  rings' inside and the back halves grab nothing: a press there picks or orbits.
+- `grabGizmoRing(camera, imageSize, frame, layout, ring, pixel)` takes the ring's point nearest to
+  the press on its grabbable segments. Segments within a pixel of the nearest count as as near, and
+  of those the one nearer the camera wins: seen edge-on, a ring's near arc and the part of its front
+  half beyond the outline overlap on the line's ends and move in opposite directions on screen, and
+  the near arc is the one the user sees. The grab then projects the tangent
+  `axis × (point − pivot)` there to a unit screen direction. `dragGizmoRing(grab, pixel)` is the
+  pointer's travel from the press along it divided by the radius in pixels, in radians: linear,
+  signed (positive is right-handed about the axis), unbounded past ±180° and a full turn, and exact
+  at the press for a ring facing the camera. An edge-on ring follows a sideways drag.
+- `snapGizmoAngle(angle, step)` rounds the angle to a multiple of the step, negative angles alike.
+- `sweepGizmoRing(camera, imageSize, grab, angle)` is the swept arc on screen for drawing: points
+  from the grabbed point along the ring by the angle, past a full turn by the angle modulo a full
+  turn, at most 2π/64 apart, with the centre to fan the fill from.
+
+**The session side** (`ViewportGizmo.h`). `viewportGizmo(session, state, displayScale)` is the
+gizmo a viewport shows, or none: it needs the Translate or Rotate tool, a live primary selected
+entity, no game view, an image with area, and a level that is neither playing nor being opened. It
+is also hidden while another interaction's transaction is open (a Details field being typed into),
+since a drag would be refused; a gizmo drag's own transaction keeps it shown. It sits at the
+primary's world position (`World::worldMatrixOf`, so it follows a drag at once) with the axes of
+`Viewports::gizmoSpace()`. Its `tool` says which handles it has: `layout` (arrows and planes) for
+Translate, `rings` for Rotate. While a rotate drag is held in the viewport, `rotation` holds what
+the panel draws instead of the three rings (ADR-0055 rule 9): the dragged `ring`, the `sweep` arc,
+and the angle last applied in `degrees` (signed, unbounded, snapped when snapping is on). The
+consumer keeps the drag's grab and angle in `ViewportState::gizmoRing` and `gizmoAngle` for that.
+While such a drag is held, `viewportGizmo` is the rotate gizmo at the drag's frame from the press,
+whatever the tool and the space are now, as the drag itself keeps them.
+
+`GizmoDrag` is one drag, one transaction named "Translate" or "Rotate" (ADR-0037 rule 6, the
+Details pattern). It keeps the tool and the frame of its press, so changing the tool or the space
+during it changes nothing:
 
 ```cpp
 ith::Expected<ith::GizmoDrag> drag = ith::GizmoDrag::begin(session, handle, gizmo.frame, pressRay, alt);
 drag->preview(ray); // whenever the pointer moved
 drag->commit();     // one undo entry if it moved; cancel() or Esc puts everything back
+
+ith::Expected<ith::GizmoDrag> turn = ith::GizmoDrag::beginRotate(session, ringGrab, alt);
+turn->preview(pointerPixel); // a rotate drag previews the pointer's image pixel
+turn->commit();
 ```
 
-- `begin` opens the transaction. With Alt at the press it first runs the duplicate command's
-  function inside it, so the copies become the selection and are what moves; the registry's checks
-  for `ith.edit.duplicate` run before. That function runs outside the registry's depth counter, so
-  it must not run registry commands itself (recorded at `duplicate()`). `begin` refuses during
-  another interaction, while playing or opening, with an empty selection, and when the press grabs
-  nothing.
+- `begin` and `beginRotate` open the transaction. With Alt at the press they first run the
+  duplicate command's function inside it, so the copies become the selection and are what moves;
+  the registry's checks for `ith.edit.duplicate` run before. That function runs outside the
+  registry's depth counter, so it must not run registry commands itself (recorded at
+  `duplicate()`). Both refuse during another interaction, while playing or opening, with an empty
+  selection, and when the press grabs nothing (for `beginRotate`, a grab that names no ring).
 - The moved entities are the selected roots: a selected entity whose ancestor is also selected
   moves with it. An entity without a `LocalTransform` is skipped, and so is one whose parent's
   matrix collapses a direction. That test is scale-invariant: the determinant of the parent's 3x3
   with unit columns must be at least 1e-6, computed in double, so a tiny but uniform scale still
-  moves and a zero scale doesn't. Roots skipped for their parent are logged once per drag (Info,
-  `Gizmo`).
+  moves and a zero scale doesn't. A rotate drag also skips a root whose parent gives no finite
+  rotation to turn it by. Roots skipped for their parent are logged once per drag (Info, `Gizmo`).
 - `preview` sets each root's `LocalTransform.translation` to its translation at the press plus the
   world-space delta in its parent's space (the inverse of the parent's world 3x3), so it moves the
   same in the world under rotated and scaled parents. The delta is snapped when the store's
@@ -674,28 +719,55 @@ drag->commit();     // one undo entry if it moved; cancel() or Esc puts everythi
   delta equal to the last applied one applies nothing. If any root's translation, at the press or
   moved, isn't finite, the whole frame is skipped and the last position stays, so the roots never
   move apart.
-- `commit` records the entry only when a non-zero delta was applied. Otherwise (a press and
-  release without a move, nothing that can move, a drag back to the start) it cancels, so an Alt
-  press leaves no copies and no "Translate" entry.
+- A rotate drag's `preview(pixel)` takes `dragGizmoRing`'s angle, rounded to the rotate step when
+  rotate snapping is on, and turns every root by `Q`, that angle about the ring's world axis, about
+  the pivot (the primary's position at the press). A root's world position `p` at the press becomes
+  `pivot + Q (p − pivot)`, mapped into its parent's space as a translate delta is, and its local
+  rotation becomes `normalize(R · q)`, where `q` is its rotation at the press and `R` the rotation
+  of `P⁻¹ · Q · P` (`decompose`), `P` being the parent's world 3x3 (identity for a root of the
+  world): the turn seen in the parent's space. That is exact under parents with a uniform scale,
+  mirrored and tiny ones included, where the mirror and the scale cancel; under a non-uniform scale
+  the position is still exact and the rotation is the closest one (the parent's shear stays the
+  parent's). One patch per root sets both fields, always from the press values, so nothing drifts
+  over a long drag. An angle equal to the last applied one applies nothing, and a frame with a
+  value that isn't finite is skipped whole.
+- **As built** (for the as-built notes on ADR-0055 rule 7): the rule writes the local rotation as
+  `normalize(qp⁻¹ · Q · qp · q)` with `qp` the parent's decomposed world rotation. That is wrong
+  under a mirrored parent, whose decomposition folds the mirror into a negative z scale, so the
+  build conjugates by the parent's whole 3x3 instead, as above. Under parents without a mirror both
+  give the same rotation.
+- `commit` records the entry only when the last change applied isn't the identity: a non-zero
+  delta, or an angle that isn't a whole number of turns (within 1e-4 radians, since snapped steps
+  that add up to a turn don't land on 2π exactly). Otherwise (a press and release without a move,
+  nothing that can move, a drag back to the start or once around) it cancels, so an Alt press
+  leaves no copies and no entry. `angle()` keeps the last applied angle after the drag ends, Esc
+  included.
 - Esc reaches the keymap consumer, which cancels the open transaction
   (`Transactions::cancelOpen`): the world and the selection come back, the copies of an Alt drag
   are removed, and `preview` and `commit` then do nothing.
 
 **In the consumer.** An LMB press on an image, with or without Alt, first hit-tests the handles of
-`viewportGizmo()` at `setDisplayScale()`. A hit starts the `Gizmo` gesture and `GizmoDrag::begin`;
-`ViewportState::gizmoDrag` names the handle while it is held, so the panel highlights it. A drag
-that begins drops every viewport's waiting click, which would otherwise select inside the drag's
-transaction and be refused. The pointer's motion is stored, and `update()` previews its latest
-position once per frame. The release previews its own position and commits. After Esc, the next
-`update()` clears `gizmoDrag`, and the drag stays held, moving nothing, until the release; a
+`viewportGizmo()` at `setDisplayScale()`: `hitGizmo` in the Translate tool, `hitGizmoRings` in the
+Rotate tool. A hit starts the `Gizmo` gesture and `GizmoDrag::begin`, or `grabGizmoRing` and
+`GizmoDrag::beginRotate`; `ViewportState::gizmoDrag` names the handle while it is held, so the
+panel highlights it, and for a rotate drag `gizmoRing` and `gizmoAngle` hold its grab and angle. A
+drag previews with the pointer's pick ray (Translate) or image pixel (Rotate). A drag that begins
+drops every viewport's waiting click, which would otherwise select inside the drag's transaction
+and be refused. The pointer's motion is stored, and `update()` previews its latest position once
+per frame. The release previews its own position and commits. After Esc, the next `update()`
+clears `gizmoDrag` and `gizmoRing`, and the drag stays held, moving nothing, until the release; a
 transaction opened or an undo made before that release is left alone. A drag that can't begin is
 logged as a warning in the `Gizmo` category (except a press that grabs no point of the handle, an
 expected fallback), and the press starts the gesture it would have started without the gizmo. A
 drag never clicks. `focusLost()` cancels a held drag ([Click picking](#click-picking)).
 
+**Cost.** The layout and hit test run at most once per viewport per frame, in fixed-size arrays
+without heap allocation. `ith_gizmo_benchmark` (CTest `gizmo_benchmark`, label `benchmark`,
+report-only) times each tool's layout plus hit test on a 1280 x 800 image.
+
 **Not yet.** Each preview frame applies one patch per root, and `Transactions::merge` compares it
 with every earlier inverse of the drag, so a drag of many roots costs quadratic work per frame.
-Indexing the collected inverse by entity is follow-up work.
+Indexing the collected inverse by entity is follow-up work. The scale gizmo isn't built yet.
 
 ## View models
 

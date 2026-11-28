@@ -28,6 +28,8 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -209,6 +211,49 @@ struct Fixture {
 
     [[nodiscard]] std::size_t undoEntries() const { return session.document().history().cursor(); }
 
+    [[nodiscard]] ith::Quat rotationOf(std::uint64_t n) const {
+        return session.document().world().get<const ith::LocalTransform>(entity(n))->value.rotation;
+    }
+
+    // The window pixel of the middle of the first grabbable segment of `ring`, in the rotate tool,
+    // that a press grabs `ring` at.
+    [[nodiscard]] Vec2 ringPixel(GizmoHandle ring) {
+        const ith::GizmoRingLayout& layout = gizmo().rings;
+        const std::size_t axis = ith::gizmoAxisOf(ring).value_or(0);
+        for (std::size_t segment = 0; segment < ith::kGizmoRingPoints; ++segment) {
+            const Vec2 middle =
+                0.5f * (layout.points[axis][segment] + layout.points[axis][(segment + 1) % ith::kGizmoRingPoints]);
+            if (layout.parts[axis][segment] == ith::GizmoRingPart::Grabbable &&
+                ith::hitGizmoRings(layout, middle, ith::kGizmoGrabTolerance) == ring) {
+                return state().imagePosition + middle;
+            }
+        }
+        FAIL("no pixel grabs the ring");
+        return Vec2{0.0f};
+    }
+
+    // The grab a press at window pixel `press` makes on `ring`.
+    [[nodiscard]] ith::GizmoRingGrab ringGrab(GizmoHandle ring, Vec2 press) {
+        const ith::ViewportGizmo shown = gizmo();
+        const std::optional<ith::GizmoRingGrab> grab = ith::grabGizmoRing(
+            state().camera, state().imageSize, shown.frame, shown.rings, ring, press - state().imagePosition);
+        REQUIRE(grab.has_value());
+        return *grab;
+    }
+
+    // With the rotate tool: presses on `ring`, then moves along its tangent by `degrees` of the
+    // drag's mapping, and updates; returns that pixel. The drag stays held.
+    Vec2 turnBy(GizmoHandle ring, float degrees, KeyModifiers modifiers = KeyModifiers::None) {
+        session.viewports().setTool(ViewportTool::Rotate);
+        const Vec2 start = ringPixel(ring);
+        const ith::GizmoRingGrab grab = ringGrab(ring, start);
+        frame({press(start.x, start.y, modifiers)});
+        REQUIRE(viewports.gesture() == ViewportGesture::Gizmo);
+        const Vec2 target = start + grab.tangent * (glm::radians(degrees) * grab.radiusPixels);
+        frame({moved(target.x, target.y)});
+        return target;
+    }
+
     ith::EditorSession session{types()};
     ith::Keymap keymap;
     ith::KeymapConsumer shortcuts{session, keymap};
@@ -237,9 +282,9 @@ TEST_SUITE("editor_core.viewport_gizmo") {
         REQUIRE(expected.has_value());
         CHECK(two->layout.axisEnds == expected->axisEnds);
 
-        SUBCASE("not with the rotate or scale tool") {
-            fixture.session.viewports().setTool(ViewportTool::Rotate);
-            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+        CHECK(fixture.gizmo().tool == ViewportTool::Translate);
+        CHECK_FALSE(fixture.gizmo().rotation.has_value());
+        SUBCASE("not with the scale tool") {
             fixture.session.viewports().setTool(ViewportTool::Scale);
             CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
         }
@@ -408,8 +453,8 @@ TEST_SUITE("editor_core.viewport_gizmo") {
         fixture.create(1, Vec3{0.0f});
         const Vec2 arrow = fixture.pixelOf(GizmoHandle::X);
 
-        SUBCASE("the rotate tool") {
-            fixture.session.viewports().setTool(ViewportTool::Rotate);
+        SUBCASE("the scale tool") {
+            fixture.session.viewports().setTool(ViewportTool::Scale);
         }
         SUBCASE("game view") {
             run(fixture.session, "ith.viewport.game_view");
@@ -740,5 +785,406 @@ TEST_SUITE("editor_core.viewport_gizmo") {
         CHECK(fixture.translationOf(2).x == doctest::Approx(1e20f).epsilon(0.001));
         CHECK(same(fixture.translationOf(4), Vec3{0.0f}));
         drag->commit();
+    }
+}
+
+namespace {
+
+// Whether two unit quaternions are the same rotation (q and -q are).
+bool sameRotation(const ith::Quat& a, const ith::Quat& b, float epsilon = 1e-4f) {
+    return std::abs(std::abs(glm::dot(a, b)) - 1.0f) < epsilon;
+}
+
+ith::Quat about(float degrees, const Vec3& axis) {
+    return glm::angleAxis(glm::radians(degrees), glm::normalize(axis));
+}
+
+} // namespace
+
+// The rotate gizmo of a viewport (ADR-0055 rules 1 to 9), through the same input stack: the rings
+// show where the translate gizmo would; a press on a ring turns the selection about the primary's
+// pivot, previewed once per frame, one "Rotate" entry on the release, undo restoring the quaternion
+// exactly; world and local axes; roots orbiting the pivot under rotated, non-uniformly scaled and
+// singular parents; snapping; Esc, focus loss, the Alt duplicate and releases that change nothing;
+// the drag keeping its tool; and the drawing data of a held drag.
+TEST_SUITE("editor_core.viewport_rotate") {
+    TEST_CASE("the rotate tool shows rings at the primary; none while playing, in game view or another interaction") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.5f, 0.0f, -0.5f});
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const ith::ViewportGizmo gizmo = fixture.gizmo();
+        CHECK(gizmo.tool == ViewportTool::Rotate);
+        CHECK(same(gizmo.frame.origin, Vec3{0.5f, 0.0f, -0.5f}));
+        const std::optional<ith::GizmoRingLayout> expected = ith::layoutGizmoRings(
+            fixture.state().camera, fixture.state().imageSize, gizmo.frame, ith::kGizmoArrowLength);
+        REQUIRE(expected.has_value());
+        CHECK(gizmo.rings.points == expected->points);
+        CHECK(gizmo.rings.parts == expected->parts);
+        CHECK_FALSE(gizmo.rotation.has_value());
+        // At display scale 2 the rings are 200 pixels in radius.
+        const std::optional<ith::ViewportGizmo> two = ith::viewportGizmo(fixture.session, fixture.state(), 2.0f);
+        REQUIRE(two.has_value());
+        CHECK(two->rings.radiusPixels == doctest::Approx(200.0f));
+
+        SUBCASE("not while playing") {
+            fixture.session.document().setPlaying(true);
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.session.document().setPlaying(false);
+        }
+        SUBCASE("not in game view") {
+            run(fixture.session, "ith.viewport.game_view");
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+        }
+        SUBCASE("not while a level opens") {
+            fixture.session.document().setOpening(true);
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.session.document().setOpening(false);
+            CHECK(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+        }
+        SUBCASE("not during another interaction, where a ring's place clicks") {
+            const Vec2 ring = fixture.ringPixel(GizmoHandle::Y);
+            ith::TransactionScope other = fixture.session.document().transactions().begin("Set Property");
+            CHECK_FALSE(ith::viewportGizmo(fixture.session, fixture.state(), 1.0f).has_value());
+            fixture.frame({press(ring.x, ring.y)});
+            CHECK(fixture.viewports.gesture() == ViewportGesture::Click);
+            fixture.frame({release(ring.x, ring.y)});
+            other.cancel();
+        }
+    }
+
+    TEST_CASE("a ring drag turns the selection: previewed each frame, one Rotate entry, undo exact") {
+        Fixture fixture;
+        const ith::Quat start = about(25.0f, Vec3{1.0f, 1.0f, 0.0f});
+        fixture.create(1, Vec3{0.0f, 0.5f, 0.0f}, std::nullopt, start);
+        const ith::Quat pressed = fixture.rotationOf(1);
+        const std::size_t entries = fixture.undoEntries();
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const Vec2 ring = fixture.ringPixel(GizmoHandle::Y);
+        const ith::GizmoRingGrab grab = fixture.ringGrab(GizmoHandle::Y, ring);
+        fixture.events({press(ring.x, ring.y)});
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::Y);
+        REQUIRE(fixture.state().gizmoRing.has_value());
+        CHECK(fixture.state().gizmoRing->handle == GizmoHandle::Y);
+        CHECK(fixture.session.document().transactions().isOpen());
+
+        // Previewed by update(), once per frame: 30 degrees about world +Y.
+        const Vec2 target = ring + grab.tangent * (glm::radians(30.0f) * grab.radiusPixels);
+        fixture.events({moved(target.x, target.y)});
+        CHECK(fixture.rotationOf(1) == pressed);
+        static_cast<void>(fixture.viewports.update(1.0f / 60.0f));
+        CHECK(sameRotation(fixture.rotationOf(1), about(30.0f, ith::kWorldUp) * start));
+        CHECK(same(fixture.translationOf(1), Vec3{0.0f, 0.5f, 0.0f})); // it turns about its own pivot
+        CHECK(fixture.state().gizmoAngle == doctest::Approx(glm::radians(30.0f)));
+
+        fixture.events({release(target.x, target.y)});
+        CHECK_FALSE(fixture.viewports.holdsDrag());
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoRing.has_value());
+        CHECK_FALSE(fixture.state().click.has_value());
+        REQUIRE(fixture.undoEntries() == entries + 1);
+        CHECK(fixture.session.document().history().entries().back().name == "Rotate");
+
+        run(fixture.session, "ith.edit.undo");
+        CHECK(fixture.rotationOf(1) == pressed); // the quaternion exactly
+        run(fixture.session, "ith.edit.redo");
+        CHECK(sameRotation(fixture.rotationOf(1), about(30.0f, ith::kWorldUp) * start));
+    }
+
+    TEST_CASE("a negative drag turns the other way, and a drag goes on past half a turn") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "enabled": false})");
+        Vec2 target = fixture.turnBy(GizmoHandle::Y, -40.0f);
+        CHECK(sameRotation(fixture.rotationOf(1), about(-40.0f, ith::kWorldUp)));
+        fixture.frame({release(target.x, target.y)});
+
+        // 250 degrees: past half a turn, not wrapped to -110 (the same rotation, a different angle).
+        run(fixture.session, "ith.edit.undo");
+        target = fixture.turnBy(GizmoHandle::Y, 250.0f);
+        CHECK(fixture.state().gizmoAngle == doctest::Approx(glm::radians(250.0f)));
+        CHECK(sameRotation(fixture.rotationOf(1), about(250.0f, ith::kWorldUp)));
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("in local space the rings follow the primary's rotation") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, kQuarterTurn);
+        run(fixture.session, "ith.viewport.toggle_gizmo_space");
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        CHECK(same(fixture.gizmo().frame.axes[0], Vec3{0.0f, 0.0f, -1.0f}));
+        // The local X ring turns about world -Z: the same as turning about local X.
+        const Vec2 target = fixture.turnBy(GizmoHandle::X, 20.0f);
+        CHECK(sameRotation(fixture.rotationOf(1), about(20.0f, Vec3{0.0f, 0.0f, -1.0f}) * kQuarterTurn));
+        CHECK(sameRotation(fixture.rotationOf(1), kQuarterTurn * about(20.0f, ith::kWorldRight)));
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("every selected root orbits the primary's pivot and turns with it") {
+        Fixture fixture;
+        fixture.create(1, Vec3{1.0f, 0.0f, 0.0f});
+        fixture.create(2, Vec3{0.0f, 0.0f, 0.0f});
+        fixture.select({1, 2}); // the primary, the pivot, is 2
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.turnBy(GizmoHandle::Y, 90.0f);
+        fixture.frame({release(target.x, target.y)});
+        // A quarter turn about +Y takes +X to -Z.
+        CHECK(same(fixture.translationOf(1), Vec3{0.0f, 0.0f, -1.0f}));
+        CHECK(same(fixture.translationOf(2), Vec3{0.0f}));
+        CHECK(sameRotation(fixture.rotationOf(1), kQuarterTurn));
+        CHECK(sameRotation(fixture.rotationOf(2), kQuarterTurn));
+        CHECK(fixture.undoEntries() == entries + 1);
+    }
+
+    TEST_CASE("under rotated, mirrored and tiny uniform parents the world result is exact") {
+        Fixture fixture;
+        ith::Quat parentRotation = kQuarterTurn;
+        Vec3 parentScale{2.0f};
+        SUBCASE("rotated, scaled 2") {}
+        SUBCASE("mirrored in z") {
+            parentRotation = ith::Transform{}.rotation;
+            parentScale = Vec3{1.0f, 1.0f, -1.0f};
+        }
+        SUBCASE("mirrored in every axis") {
+            parentRotation = about(40.0f, Vec3{1.0f, 0.0f, 1.0f});
+            parentScale = Vec3{-1.0f};
+        }
+        SUBCASE("rotated, scaled 1e-11") {
+            parentScale = Vec3{1e-11f};
+        }
+        fixture.create(1, Vec3{0.5f, 0.0f, 0.0f}, std::nullopt, parentRotation, parentScale);
+        fixture.create(2, Vec3{0.25f, 0.0f, 0.0f}, 1, about(35.0f, Vec3{0.0f, 0.0f, 1.0f}));
+        fixture.create(3, Vec3{0.0f, 0.0f, 0.5f}); // the primary: the pivot
+        fixture.select({2, 3});
+        const ith::Mat4 before = fixture.session.document().world().worldMatrixOf(fixture.entity(2));
+        const Vec3 pivot{0.0f, 0.0f, 0.5f};
+        const Vec2 target = fixture.turnBy(GizmoHandle::Z, 30.0f);
+        const ith::Quat turn = about(30.0f, Vec3{0.0f, 0.0f, 1.0f});
+        const ith::Mat4 after = fixture.session.document().world().worldMatrixOf(fixture.entity(2));
+        // The whole world matrix: the turn about the pivot applied to it. Its 3x3 columns compared
+        // relative to their length, so the tiny scale is checked as closely as the others.
+        const ith::Mat4 expected = glm::translate(ith::Mat4(1.0f), pivot) * glm::mat4_cast(turn) *
+                                   glm::translate(ith::Mat4(1.0f), -pivot) * before;
+        for (int column = 0; column < 3; ++column) {
+            const float length = glm::length(Vec3(before[column]));
+            CHECK(same(Vec3(after[column]) / length, Vec3(expected[column]) / length));
+        }
+        CHECK(same(Vec3(after[3]), Vec3(expected[3])));
+        CHECK(same(Vec3(after[3]), pivot + turn * (Vec3(before[3]) - pivot)));
+        CHECK(std::abs(glm::length(fixture.rotationOf(2)) - 1.0f) < kEpsilon);
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("under a non-uniformly scaled parent the position is exact and the rotation the closest") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, ith::Transform{}.rotation, Vec3{1.0f, 2.0f, 1.0f});
+        const ith::Quat start = about(20.0f, ith::kWorldRight);
+        fixture.create(2, Vec3{1.0f, 0.0f, 0.0f}, 1, start);
+        fixture.create(3, Vec3{0.0f}); // the primary, at the parent's origin
+        fixture.select({2, 3});
+        const Vec2 target = fixture.turnBy(GizmoHandle::Y, 90.0f);
+        CHECK(same(fixture.worldPositionOf(2), Vec3{0.0f, 0.0f, -1.0f}));
+        // The parent has no rotation: the local rotation is the turn applied to it, normalized.
+        CHECK(sameRotation(fixture.rotationOf(2), kQuarterTurn * start));
+        CHECK(std::abs(glm::length(fixture.rotationOf(2)) - 1.0f) < kEpsilon);
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("a root under a parent with a zero scale is skipped") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, ith::Transform{}.rotation, Vec3{1.0f, 0.0f, 1.0f});
+        fixture.create(2, Vec3{1.0f, 0.0f, 0.0f}, 1);
+        fixture.create(3, Vec3{0.0f});
+        fixture.select({2, 3});
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const Vec2 ring = fixture.ringPixel(GizmoHandle::Y);
+        ith::Expected<ith::GizmoDrag> drag =
+            ith::GizmoDrag::beginRotate(fixture.session, fixture.ringGrab(GizmoHandle::Y, ring), false);
+        REQUIRE(drag.hasValue());
+        CHECK(drag->tool() == ViewportTool::Rotate);
+        CHECK(drag->handle() == GizmoHandle::Y);
+        CHECK(drag->moved() == 1);
+        drag->cancel();
+    }
+
+    TEST_CASE("snapping rounds the angle to the rotate step; translate's setting doesn't count") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        Vec2 target = fixture.turnBy(GizmoHandle::Y, 23.0f);
+        CHECK(sameRotation(fixture.rotationOf(1), about(20.0f, ith::kWorldUp))); // the 10 degree default
+        fixture.frame({release(target.x, target.y)});
+        run(fixture.session, "ith.edit.undo");
+
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "step": 45})");
+        run(fixture.session, "ith.viewport.set_snap", R"({"enabled": false})"); // translate's
+        target = fixture.turnBy(GizmoHandle::Y, 30.0f);
+        CHECK(sameRotation(fixture.rotationOf(1), about(45.0f, ith::kWorldUp)));
+        fixture.frame({release(target.x, target.y)});
+        run(fixture.session, "ith.edit.undo");
+
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "enabled": false})");
+        target = fixture.turnBy(GizmoHandle::Y, 23.0f);
+        CHECK(sameRotation(fixture.rotationOf(1), about(23.0f, ith::kWorldUp)));
+        fixture.frame({release(target.x, target.y)});
+    }
+
+    TEST_CASE("Esc cancels a rotate drag: the rotation is restored and nothing turns until the release") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const ith::Quat pressed = fixture.rotationOf(1);
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.turnBy(GizmoHandle::Y, 30.0f);
+        CHECK_FALSE(sameRotation(fixture.rotationOf(1), pressed));
+        fixture.frame({key(Key::Escape)});
+        CHECK(fixture.rotationOf(1) == pressed);
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoRing.has_value());
+        CHECK_FALSE(fixture.gizmo().rotation.has_value());
+        CHECK(fixture.viewports.holdsDrag());
+        fixture.frame({moved(target.x + 40.0f, target.y)});
+        CHECK(fixture.rotationOf(1) == pressed);
+        fixture.frame({release(target.x + 40.0f, target.y)});
+        CHECK(fixture.undoEntries() == entries);
+    }
+
+    TEST_CASE("losing focus cancels a rotate drag") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        static_cast<void>(fixture.turnBy(GizmoHandle::Y, 30.0f));
+        fixture.viewports.focusLost();
+        CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
+        CHECK_FALSE(fixture.state().gizmoRing.has_value());
+        fixture.frame({Event{.type = EventType::WindowFocusLost}});
+        CHECK_FALSE(fixture.viewports.holdsDrag());
+        CHECK(fixture.rotationOf(1) == ith::Transform{}.rotation);
+        CHECK(fixture.undoEntries() == entries);
+    }
+
+    TEST_CASE("Alt at the press duplicates the selection and turns the copies, in one Rotate entry") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        const Vec2 target = fixture.turnBy(GizmoHandle::Y, 90.0f, KeyModifiers::Alt);
+        fixture.frame({release(target.x, target.y)});
+        const std::vector<ith::Uuid> copies = fixture.session.document().selection().entities();
+        REQUIRE(copies.size() == 1);
+        CHECK(copies[0] != idOf(1));
+        const ith::World& world = fixture.session.document().world();
+        CHECK(world.entityCount() == 2);
+        CHECK(sameRotation(world.get<const ith::LocalTransform>(world.findByStableId(copies[0]))->value.rotation,
+                           kQuarterTurn));
+        CHECK(fixture.rotationOf(1) == ith::Transform{}.rotation);
+        REQUIRE(fixture.undoEntries() == entries + 1);
+        CHECK(fixture.session.document().history().entries().back().name == "Rotate");
+        run(fixture.session, "ith.edit.undo");
+        CHECK(fixture.session.document().world().entityCount() == 1);
+    }
+
+    TEST_CASE("a press and release on a ring, or a drag back to the start, records nothing") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const std::size_t entries = fixture.undoEntries();
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const Vec2 ring = fixture.ringPixel(GizmoHandle::Y);
+
+        SUBCASE("without a move, with Alt: no copy") {
+            fixture.frame({press(ring.x, ring.y, KeyModifiers::Alt)});
+            CHECK(fixture.session.document().world().entityCount() == 2);
+            fixture.frame({release(ring.x, ring.y)});
+            CHECK(fixture.session.document().world().entityCount() == 1);
+        }
+        SUBCASE("there and back") {
+            static_cast<void>(fixture.turnBy(GizmoHandle::Y, 30.0f));
+            fixture.frame({moved(ring.x, ring.y), release(ring.x, ring.y)});
+        }
+        SUBCASE("once around, in snapped steps, and twice back") {
+            run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "step": 90})");
+            Vec2 target = fixture.turnBy(GizmoHandle::Y, 360.0f);
+            CHECK(fixture.state().gizmoAngle == doctest::Approx(ith::kTwoPi));
+            fixture.frame({release(target.x, target.y)});
+            target = fixture.turnBy(GizmoHandle::Y, -720.0f);
+            fixture.frame({release(target.x, target.y)});
+        }
+        CHECK(fixture.undoEntries() == entries);
+        CHECK(fixture.rotationOf(1) == ith::Transform{}.rotation);
+        CHECK_FALSE(fixture.state().click.has_value());
+    }
+
+    TEST_CASE("the pivot picks in the rotate tool") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const Vec2 centre = fixture.state().imagePosition + fixture.gizmo().rings.center;
+        fixture.frame({press(centre.x, centre.y)});
+        CHECK(fixture.viewports.gesture() == ViewportGesture::Click);
+        fixture.frame({release(centre.x, centre.y)});
+        CHECK(fixture.state().click.has_value());
+        CHECK_FALSE(fixture.session.document().transactions().isOpen());
+    }
+
+    TEST_CASE("a rotate drag keeps its tool and its frame when they change during it") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f}, std::nullopt, kQuarterTurn);
+        const Vec2 target = fixture.turnBy(GizmoHandle::Y, 30.0f);
+        fixture.session.viewports().setTool(ViewportTool::Translate);
+        fixture.session.viewports().setGizmoSpace(ith::GizmoSpace::Local); // the store: commands wait for the drag
+        // What the panel draws keeps them too: the rotate gizmo at the press's world axes.
+        const ith::ViewportGizmo drawn = fixture.gizmo();
+        CHECK(drawn.tool == ViewportTool::Rotate);
+        CHECK(same(drawn.frame.axes[0], ith::kWorldRight));
+        CHECK(same(drawn.frame.axes[2], Vec3{0.0f, 0.0f, 1.0f}));
+        REQUIRE(drawn.rotation.has_value());
+        CHECK(drawn.rotation->ring == GizmoHandle::Y);
+        fixture.frame({moved(target.x + 0.25f, target.y), release(target.x + 0.25f, target.y)});
+        CHECK(sameRotation(fixture.rotationOf(1), about(30.0f, ith::kWorldUp) * kQuarterTurn));
+        // Released, the store's tool and space count again.
+        CHECK(fixture.gizmo().tool == ViewportTool::Translate);
+        CHECK(fixture.session.document().history().entries().back().name == "Rotate");
+    }
+
+    TEST_CASE("a held rotate drag gives the dragged ring, the swept arc and the angle to draw") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        const Vec2 target = fixture.turnBy(GizmoHandle::Z, 34.0f);
+        const ith::ViewportGizmo gizmo = fixture.gizmo();
+        REQUIRE(gizmo.rotation.has_value());
+        CHECK(gizmo.rotation->ring == GizmoHandle::Z);
+        CHECK(gizmo.rotation->degrees == doctest::Approx(30.0f)); // snapped
+        const ith::GizmoRingSweep& sweep = gizmo.rotation->sweep;
+        CHECK(same(Vec3(sweep.center, 0.0f), Vec3(gizmo.rings.center, 0.0f)));
+        REQUIRE(sweep.count >= 2);
+        // It starts at the grabbed point and ends 30 degrees on along the ring.
+        REQUIRE(fixture.state().gizmoRing.has_value());
+        const ith::GizmoRingGrab grab = fixture.state().gizmoRing.value_or(ith::GizmoRingGrab{});
+        const std::optional<Vec2> grabbed =
+            ith::projectToImage(fixture.state().camera, fixture.state().imageSize, grab.point);
+        REQUIRE(grabbed.has_value());
+        CHECK(same(Vec3(sweep.points[0], 0.0f), Vec3(*grabbed, 0.0f), 0.01f));
+        const std::optional<Vec2> end = ith::projectToImage(fixture.state().camera, fixture.state().imageSize,
+                                                            about(30.0f, Vec3{0.0f, 0.0f, 1.0f}) * grab.point);
+        REQUIRE(end.has_value());
+        CHECK(same(Vec3(sweep.points[sweep.count - 1], 0.0f), Vec3(*end, 0.0f), 0.01f));
+        fixture.frame({release(target.x, target.y)});
+        CHECK_FALSE(fixture.gizmo().rotation.has_value());
+    }
+
+    TEST_CASE("beginRotate refuses a grab that names no ring, and refuses as begin does") {
+        Fixture fixture;
+        fixture.create(1, Vec3{0.0f});
+        fixture.session.viewports().setTool(ViewportTool::Rotate);
+        const ith::GizmoRingGrab grab = fixture.ringGrab(GizmoHandle::Y, fixture.ringPixel(GizmoHandle::Y));
+        CHECK(ith::GizmoDrag::beginRotate(fixture.session, ith::GizmoRingGrab{}, false).error().code ==
+              "editor.gizmo.no_grab");
+        {
+            ith::TransactionScope other = fixture.session.document().transactions().begin("Other");
+            CHECK(ith::GizmoDrag::beginRotate(fixture.session, grab, false).error().code ==
+                  "editor.command.interaction_open");
+        }
+        fixture.session.document().setPlaying(true);
+        CHECK(ith::GizmoDrag::beginRotate(fixture.session, grab, false).error().code == "editor.command.playing");
+        fixture.session.document().setPlaying(false);
+        run(fixture.session, "ith.edit.select_none");
+        CHECK(ith::GizmoDrag::beginRotate(fixture.session, grab, false).error().code == "editor.selection.empty");
+        CHECK_FALSE(fixture.session.document().transactions().isOpen());
     }
 }

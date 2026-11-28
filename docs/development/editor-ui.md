@@ -562,7 +562,7 @@ there (world ids and slots are reused, so the texel can't tell). A refused selec
 the category `Viewport`.
 
 **Translate gizmo** (ADR-0042 rules 24 to 26). When the instance shows a gizmo
-(`viewportGizmo()`, [editor core](editor-core.md#translate-gizmo): the Translate tool, a
+(`viewportGizmo()`, [editor core](editor-core.md#gizmos): the Translate tool, a
 selection, not game view), `draw()` draws it over the image at the primary's pivot. It uses the
 window's draw list, after the image, clipped to it. So the gizmo is always on top of the scene and
 needs no scene render, while a floating window or a popup over the image (the snap-step list, for

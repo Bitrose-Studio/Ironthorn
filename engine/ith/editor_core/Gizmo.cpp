@@ -4,8 +4,10 @@
 #include "ith/math/Math.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 
 namespace ith {
@@ -89,6 +91,78 @@ bool insideQuad(const std::array<Vec2, 4>& corners, Vec2 point) noexcept {
 std::size_t normalOf(std::size_t plane) noexcept {
     const std::array<std::size_t, 2> axes = gizmoPlaneAxes(plane);
     return 3 - axes[0] - axes[1];
+}
+
+// The angle between two of a ring's points.
+constexpr float kRingStep = kTwoPi / static_cast<float>(kGizmoRingPoints);
+
+// How far a ring point's offset from the pivot may lie behind the plane facing the camera, as a
+// fraction of the ring's radius, and still count as front: a ring facing the camera lies in that
+// plane, and rounding must not push half of it to the back.
+constexpr float kFrontSlack = 1e-4f;
+
+// The world step along a ring's tangent, as a fraction of its radius, that the grab projects to find
+// the tangent's direction on screen; a step that moves less than kMinTangentPixels on screen gives no
+// direction.
+constexpr float kTangentStep = 0.01f;
+constexpr float kMinTangentPixels = 1e-6f;
+
+// The offset from the pivot of ring `axis`'s point at `angle`, for a ring `radius` large.
+Vec3 ringOffset(const GizmoFrame& frame, std::size_t axis, float radius, float angle) noexcept {
+    const std::array<std::size_t, 2> axes = gizmoRingAxes(axis);
+    return radius * (std::cos(angle) * frame.axes[axes[0]] + std::sin(angle) * frame.axes[axes[1]]);
+}
+
+// Segments of a ring whose distances to a press differ by at most this many pixels are as near: the
+// one nearer the camera is taken (a ring seen edge-on overlaps its near and far arcs on screen).
+constexpr float kTiePixels = 1.0f;
+
+// The point to grab for `pixel` on ring `axis`'s Grabbable segments: the segment, how far along it
+// (0 to 1), and the ring's distance to the pixel (the nearest segment's); std::nullopt when the ring
+// has no Grabbable segment at a finite distance. Of the segments within kTiePixels of the nearest,
+// the one nearer the camera (GizmoRingLayout::nearness) is taken.
+struct RingPoint {
+    std::size_t segment = 0;
+    float along = 0.0f;
+    float distance = 0.0f;
+};
+
+std::optional<RingPoint> nearestOnRing(const GizmoRingLayout& layout, std::size_t axis, Vec2 pixel) noexcept {
+    std::array<float, kGizmoRingPoints> distances{};
+    std::array<float, kGizmoRingPoints> alongs{};
+    std::optional<float> nearest;
+    const std::array<Vec2, kGizmoRingPoints>& points = layout.points[axis];
+    for (std::size_t segment = 0; segment < kGizmoRingPoints; ++segment) {
+        distances[segment] = std::numeric_limits<float>::infinity();
+        if (layout.parts[axis][segment] != GizmoRingPart::Grabbable) {
+            continue;
+        }
+        const Vec2 a = points[segment];
+        const Vec2 b = points[(segment + 1) % kGizmoRingPoints];
+        const Vec2 edge = b - a;
+        const float length2 = glm::dot(edge, edge);
+        const float along = length2 > 0.0f ? std::clamp(glm::dot(pixel - a, edge) / length2, 0.0f, 1.0f) : 0.0f;
+        const float distance = glm::length(pixel - (a + edge * along));
+        if (!std::isfinite(distance)) {
+            continue;
+        }
+        distances[segment] = distance;
+        alongs[segment] = along;
+        if (!nearest.has_value() || distance < *nearest) {
+            nearest = distance;
+        }
+    }
+    if (!nearest.has_value()) {
+        return std::nullopt;
+    }
+    std::optional<RingPoint> best;
+    for (std::size_t segment = 0; segment < kGizmoRingPoints; ++segment) {
+        if (distances[segment] <= *nearest + kTiePixels &&
+            (!best.has_value() || layout.nearness[axis][segment] > layout.nearness[axis][best->segment])) {
+            best = RingPoint{.segment = segment, .along = alongs[segment], .distance = *nearest};
+        }
+    }
+    return best;
 }
 
 } // namespace
@@ -352,6 +426,170 @@ Vec3 snapGizmo(const Vec3& delta, const GizmoFrame& frame, float step) noexcept 
         snapped += axis * (std::round(glm::dot(delta, axis) / step) * step);
     }
     return snapped;
+}
+
+std::array<std::size_t, 2> gizmoRingAxes(std::size_t axis) noexcept {
+    ITH_ASSERT_MSG(axis < 3, "the gizmo has three rings");
+    const std::size_t ring = axis < 3 ? axis : 0;
+    return {(ring + 1) % 3, (ring + 2) % 3};
+}
+
+std::optional<GizmoRingLayout> layoutGizmoRings(const EditorCamera& camera, Vec2 imageSize, const GizmoFrame& frame,
+                                                float radiusPixels) noexcept {
+    const bool validRadius = std::isfinite(radiusPixels) && radiusPixels > 0.0f;
+    ITH_ASSERT_MSG(validRadius, "the gizmo's ring radius must be finite and positive");
+    if (!validRadius || !hasImageArea(imageSize)) {
+        return std::nullopt;
+    }
+    const Basis basis = basisOf(camera);
+    const Vec2 tangents = halfTangents(camera, imageSize);
+    const std::optional<Vec2> center = project(camera, basis, tangents, imageSize, frame.origin);
+    if (!center.has_value()) {
+        return std::nullopt;
+    }
+    // As layoutGizmo's arrow: the world length that shows radiusPixels large at the pivot's depth.
+    const Vec3 toCamera = camera.position - frame.origin;
+    const float depth = glm::dot(-toCamera, basis.forward);
+    const float radius = radiusPixels * depth * tangents.x / (0.5f * imageSize.x);
+    if (!(radius > 0.0f) || !std::isfinite(radius)) {
+        return std::nullopt;
+    }
+    const float frontLimit = -kFrontSlack * radius * glm::length(toCamera);
+    const Vec3 toCameraUnit = glm::normalize(toCamera);
+
+    GizmoRingLayout layout;
+    layout.center = *center;
+    layout.radiusPixels = radiusPixels;
+    layout.radius = radius;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        std::array<bool, kGizmoRingPoints> shown{};
+        for (std::size_t point = 0; point < kGizmoRingPoints; ++point) {
+            const Vec3 offset = ringOffset(frame, axis, radius, kRingStep * static_cast<float>(point));
+            const std::optional<Vec2> pixel = project(camera, basis, tangents, imageSize, frame.origin + offset);
+            shown[point] = pixel.has_value();
+            layout.points[axis][point] = pixel.value_or(*center);
+        }
+        for (std::size_t segment = 0; segment < kGizmoRingPoints; ++segment) {
+            GizmoRingPart& part = layout.parts[axis][segment];
+            if (!shown[segment] || !shown[(segment + 1) % kGizmoRingPoints]) {
+                part = GizmoRingPart::Hidden;
+                continue;
+            }
+            // The segment's middle on the ring, and its tangent there (unit length).
+            const float angle = kRingStep * (static_cast<float>(segment) + 0.5f);
+            const Vec3 offset = ringOffset(frame, axis, radius, angle);
+            layout.nearness[axis][segment] = glm::dot(offset, toCameraUnit) / radius;
+            if (glm::dot(offset, toCamera) < frontLimit) {
+                part = GizmoRingPart::Back;
+                continue;
+            }
+            const Vec3 tangent = glm::cross(frame.axes[axis], offset) / radius;
+            const Vec3 view = glm::normalize(frame.origin + offset - camera.position);
+            part = glm::length(glm::cross(tangent, view)) > kGizmoHiddenFacing ? GizmoRingPart::Grabbable
+                                                                               : GizmoRingPart::Front;
+        }
+    }
+    return layout;
+}
+
+GizmoHandle hitGizmoRings(const GizmoRingLayout& layout, Vec2 pixel, float tolerance) noexcept {
+    // The pivot picks, as with the translate gizmo; a ring seen edge-on crosses it.
+    if (glm::length(pixel - layout.center) <= tolerance) {
+        return GizmoHandle::None;
+    }
+    GizmoHandle best = GizmoHandle::None;
+    float bestDistance = 0.0f;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const std::optional<RingPoint> nearest = nearestOnRing(layout, axis, pixel);
+        if (nearest.has_value() && nearest->distance <= tolerance &&
+            (best == GizmoHandle::None || nearest->distance < bestDistance)) {
+            best = gizmoAxisHandle(axis);
+            bestDistance = nearest->distance;
+        }
+    }
+    return best;
+}
+
+std::optional<GizmoRingGrab> grabGizmoRing(const EditorCamera& camera, Vec2 imageSize, const GizmoFrame& frame,
+                                           const GizmoRingLayout& layout, GizmoHandle handle, Vec2 pixel) noexcept {
+    const std::optional<std::size_t> axis = gizmoAxisOf(handle);
+    if (!axis.has_value() || !hasImageArea(imageSize)) {
+        return std::nullopt;
+    }
+    const std::optional<RingPoint> nearest = nearestOnRing(layout, *axis, pixel);
+    if (!nearest.has_value()) {
+        return std::nullopt;
+    }
+    const float angle = kRingStep * (static_cast<float>(nearest->segment) + nearest->along);
+    const Vec3 offset = ringOffset(frame, *axis, layout.radius, angle);
+    const Vec3 point = frame.origin + offset;
+    const Vec3 step = glm::cross(frame.axes[*axis], offset) * kTangentStep;
+    const Basis basis = basisOf(camera);
+    const Vec2 tangents = halfTangents(camera, imageSize);
+    const std::optional<Vec2> from = project(camera, basis, tangents, imageSize, point);
+    const std::optional<Vec2> to = project(camera, basis, tangents, imageSize, point + step);
+    if (!from.has_value() || !to.has_value()) {
+        return std::nullopt;
+    }
+    const Vec2 moved = *to - *from;
+    const float length = glm::length(moved);
+    if (!(length > kMinTangentPixels) || !std::isfinite(length)) {
+        return std::nullopt;
+    }
+    return GizmoRingGrab{.handle = handle,
+                         .frame = frame,
+                         .axis = frame.axes[*axis],
+                         .point = point,
+                         .pixel = pixel,
+                         .tangent = moved / length,
+                         .radiusPixels = layout.radiusPixels};
+}
+
+float dragGizmoRing(const GizmoRingGrab& grab, Vec2 pixel) noexcept {
+    return glm::dot(pixel - grab.pixel, grab.tangent) / grab.radiusPixels;
+}
+
+float snapGizmoAngle(float angle, float step) noexcept {
+    const bool valid = std::isfinite(step) && step > 0.0f;
+    ITH_ASSERT_MSG(valid, "the snapping step must be finite and positive");
+    if (!valid) {
+        return angle;
+    }
+    return std::round(angle / step) * step;
+}
+
+std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 imageSize, const GizmoRingGrab& grab,
+                                             float angle) noexcept {
+    if (!std::isfinite(angle) || !hasImageArea(imageSize)) {
+        return std::nullopt;
+    }
+    const Basis basis = basisOf(camera);
+    const Vec2 tangents = halfTangents(camera, imageSize);
+    const std::optional<Vec2> center = project(camera, basis, tangents, imageSize, grab.frame.origin);
+    if (!center.has_value()) {
+        return std::nullopt;
+    }
+    GizmoRingSweep sweep;
+    sweep.center = *center;
+    const float swept = std::fmod(angle, kTwoPi);
+    if (swept == 0.0f) {
+        return sweep;
+    }
+    // At least one step, at most kGizmoRingPoints: |swept| is below a full turn.
+    const std::size_t steps =
+        std::clamp(static_cast<std::size_t>(std::ceil(std::abs(swept) / kRingStep)), std::size_t{1}, kGizmoRingPoints);
+    const Vec3 offset = grab.point - grab.frame.origin;
+    for (std::size_t index = 0; index <= steps; ++index) {
+        const Quat turn = glm::angleAxis(swept * static_cast<float>(index) / static_cast<float>(steps), grab.axis);
+        const std::optional<Vec2> pixel =
+            project(camera, basis, tangents, imageSize, grab.frame.origin + turn * offset);
+        if (!pixel.has_value()) {
+            return std::nullopt;
+        }
+        sweep.points[index] = *pixel;
+    }
+    sweep.count = steps + 1;
+    return sweep;
 }
 
 } // namespace ith

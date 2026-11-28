@@ -712,8 +712,10 @@ void ViewportPanel::draw(std::string_view instanceId) {
     if (instance.texture == 0) {
         return;
     }
+    // Only the translate gizmo is drawn so far; the rotate gizmo's rings are editor core data the
+    // panel doesn't draw yet.
     const std::optional<ViewportGizmo> gizmo = viewportGizmo(*m_session, state, displayScale);
-    if (!gizmo.has_value()) {
+    if (!gizmo.has_value() || gizmo->tool != ViewportTool::Translate) {
         return;
     }
     GizmoHandle highlighted = state.gizmoDrag;

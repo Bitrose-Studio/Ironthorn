@@ -30,17 +30,21 @@
 //   LMB          a click candidate: a click picks (ADR-0042 rule 22)
 //   LMB on a gizmo handle, with or without Alt: a gizmo drag (rule 25), checked before the above
 //
-// The translate gizmo (ViewportGizmo.h): an LMB
-// press on one of the handles of the gizmo the viewport shows (viewportGizmo(), at setDisplayScale(),
-// hit-tested within kGizmoGrabTolerance points) starts a gizmo drag instead of a click candidate or
-// an orbit: GizmoDrag::begin opens the "Translate" transaction, and with Alt at the press first
-// duplicates the selection inside it. While the drag is held, ViewportState::gizmoDrag names the
-// handle; update() previews the pointer's latest position (GizmoDrag::preview), once per frame; the
-// release previews its own position and commits, one undo entry. Esc reaches the keymap, which
-// cancels the open transaction (Transactions::cancelOpen): the world is restored, the next update()
-// clears gizmoDrag, and the drag stays held, moving nothing, until the release. A release without
-// any move cancels instead of committing (GizmoDrag::commit), so an Alt press leaves no copies. A
-// drag that can't begin (GizmoDrag::begin's errors) is logged as a warning in the "Gizmo" category,
+// The gizmos (ViewportGizmo.h): an LMB press on one of the handles of the gizmo the viewport shows
+// (viewportGizmo(), at setDisplayScale(), hit-tested within kGizmoGrabTolerance points: hitGizmo for
+// the translate tool's arrows and planes, hitGizmoRings for the rotate tool's rings) starts a gizmo
+// drag instead of a click candidate or an orbit: GizmoDrag::begin opens the "Translate" transaction,
+// GizmoDrag::beginRotate (from grabGizmoRing at the press) the "Rotate" one, and with Alt at the
+// press either first duplicates the selection inside it. While the drag is held,
+// ViewportState::gizmoDrag names the handle, and for a rotate drag ViewportState::gizmoRing holds its
+// grab and gizmoAngle the angle last applied; update() previews the pointer's latest position
+// (GizmoDrag::preview: its pick ray for Translate, its image pixel for Rotate), once per frame; the
+// release previews its own position and commits, one undo entry. The drag keeps the tool it began
+// with. Esc reaches the keymap, which cancels the open transaction (Transactions::cancelOpen): the
+// world is restored, the next update() clears gizmoDrag and gizmoRing, and the drag stays held,
+// moving nothing, until the release. A release without any change cancels instead of committing
+// (GizmoDrag::commit), so an Alt press leaves no copies. A drag that can't begin (GizmoDrag::begin's
+// and beginRotate's errors) is logged as a warning in the "Gizmo" category,
 // except a press that grabs no point of the handle (an expected fallback), and the press starts its
 // gesture as if it missed the handles. A drag that begins drops every viewport's waiting click, which
 // would select inside the drag's transaction. A press that misses the handles starts its gesture as
@@ -124,7 +128,7 @@ enum class ViewportGesture : std::uint8_t {
 
 class ViewportConsumer final : public InputConsumer {
 public:
-    // Camera gestures, clicks and the translate gizmo on the viewports of `session.viewports()`.
+    // Camera gestures, clicks and the gizmos on the viewports of `session.viewports()`.
     explicit ViewportConsumer(EditorSession& session) noexcept;
 
     InputReply onInputEvent(const Event& event) override;
@@ -199,6 +203,9 @@ private:
     // Ends the held gizmo drag of viewport `viewport` on its release at window pixel `release`:
     // previews there and commits.
     void endGizmo(std::size_t viewport, Vec2 release);
+    // Clears what viewport `viewport`'s state says about a held gizmo drag (gizmoDrag, gizmoRing and
+    // gizmoAngle): nothing is held any more.
+    void releaseGizmo(std::size_t viewport) noexcept;
     // The field of m_flyKeys that the physical key `key` holds, or null.
     bool* flyKey(Key key) noexcept;
     // Whether viewport `index` is the play viewport of a possessed session, whose mouse events go on

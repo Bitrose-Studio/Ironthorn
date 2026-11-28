@@ -212,12 +212,20 @@ bool ViewportConsumer::beginGizmo(std::size_t index, Vec2 press, bool alt) {
         return false;
     }
     const Vec2 pixel = press - state.imagePosition;
-    const GizmoHandle handle = hitGizmo(gizmo->layout, pixel, kGizmoGrabTolerance * m_displayScale);
+    const float tolerance = kGizmoGrabTolerance * m_displayScale;
+    const bool rotate = gizmo->tool == ViewportTool::Rotate;
+    const GizmoHandle handle =
+        rotate ? hitGizmoRings(gizmo->rings, pixel, tolerance) : hitGizmo(gizmo->layout, pixel, tolerance);
     if (handle == GizmoHandle::None) {
         return false;
     }
+    std::optional<GizmoRingGrab> ring;
+    if (rotate) {
+        ring = grabGizmoRing(state.camera, state.imageSize, gizmo->frame, gizmo->rings, handle, pixel);
+    }
     Expected<GizmoDrag> drag =
-        GizmoDrag::begin(*m_session, handle, gizmo->frame, pickRay(state.camera, state.imageSize, pixel), alt);
+        rotate ? GizmoDrag::beginRotate(*m_session, ring.value_or(GizmoRingGrab{}), alt)
+               : GizmoDrag::begin(*m_session, handle, gizmo->frame, pickRay(state.camera, state.imageSize, pixel), alt);
     if (!drag) {
         // A press that grabs no point of the handle (nearly parallel to it) is an expected fallback.
         if (drag.error().code != "editor.gizmo.no_grab") {
@@ -230,6 +238,8 @@ bool ViewportConsumer::beginGizmo(std::size_t index, Vec2 press, bool alt) {
     m_drag = Drag{.viewport = index, .button = MouseButton::Left, .gesture = ViewportGesture::Gizmo, .start = press};
     m_speedWheel = 0.0f;
     state.gizmoDrag = handle;
+    state.gizmoRing = ring;
+    state.gizmoAngle = 0.0f;
     // A click waiting to be picked would select during the drag's transaction, which refuses it.
     for (std::size_t viewport = 0; viewport < kMaxViewports; ++viewport) {
         m_viewports->at(viewport).click.reset();
@@ -245,20 +255,33 @@ void ViewportConsumer::endGizmo(std::size_t viewport, Vec2 release) {
         m_gizmo.reset();
     }
     m_gizmoMoved = false;
-    m_viewports->at(viewport).gizmoDrag = GizmoHandle::None;
+    releaseGizmo(viewport);
+}
+
+void ViewportConsumer::releaseGizmo(std::size_t viewport) noexcept {
+    ViewportState& state = m_viewports->at(viewport);
+    state.gizmoDrag = GizmoHandle::None;
+    state.gizmoRing.reset();
+    state.gizmoAngle = 0.0f;
 }
 
 void ViewportConsumer::previewGizmo(Vec2 pointer) {
     if (!m_gizmo.has_value() || !m_drag.has_value()) {
         return;
     }
-    const ViewportState& state = m_viewports->at(m_drag->viewport);
+    ViewportState& state = m_viewports->at(m_drag->viewport);
     if (!hasImageArea(state.imageSize)) {
         return; // the image is gone (a closed panel): nothing to aim through
     }
-    const Ray ray = pickRay(state.camera, state.imageSize, pointer - state.imagePosition);
-    if (const Expected<void> previewed = m_gizmo->preview(ray); !previewed) {
+    const Vec2 pixel = pointer - state.imagePosition;
+    const Expected<void> previewed = m_gizmo->tool() == ViewportTool::Rotate
+                                         ? m_gizmo->preview(pixel)
+                                         : m_gizmo->preview(pickRay(state.camera, state.imageSize, pixel));
+    if (!previewed) {
         ITH_LOG_WARNING(Gizmo, "{}", previewed.error().message);
+    }
+    if (state.gizmoRing.has_value()) {
+        state.gizmoAngle = m_gizmo->angle();
     }
 }
 
@@ -307,7 +330,7 @@ bool ViewportConsumer::update(float deltaSeconds) {
         }
         if (m_gizmo.has_value() && !m_gizmo->active()) {
             // Esc cancelled it: nothing is held any more, though the drag waits for its release.
-            m_viewports->at(viewport).gizmoDrag = GizmoHandle::None;
+            releaseGizmo(viewport);
         }
     }
     const bool valid = std::isfinite(deltaSeconds) && deltaSeconds >= 0.0f;
@@ -354,7 +377,7 @@ void ViewportConsumer::focusLost() {
     if (m_gizmo.has_value()) {
         m_gizmo->cancel();
         if (m_drag.has_value()) {
-            m_viewports->at(m_drag->viewport).gizmoDrag = GizmoHandle::None;
+            releaseGizmo(m_drag->viewport);
         }
     }
     for (std::size_t index = 0; index < kMaxViewports; ++index) {

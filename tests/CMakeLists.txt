@@ -870,6 +870,7 @@ if(TARGET ith_editor_core)
             editor_core/EditorCoreComponents.h
             editor_core/EditorTestSupport.h
             editor_core/FileTests.cpp
+            editor_core/GizmoRotateTests.cpp
             editor_core/GizmoTests.cpp
             editor_core/KeepSimulationChangesTests.cpp
             editor_core/KeymapTests.cpp
@@ -894,6 +895,16 @@ if(TARGET ith_editor_core)
         COMPILE_WARNING_AS_ERROR ${IRONTHORN_WARNINGS_AS_ERRORS})
     add_test(NAME content_browser_benchmark COMMAND ith_content_browser_benchmark)
     set_tests_properties(content_browser_benchmark PROPERTIES LABELS "benchmark" TIMEOUT 600)
+
+    # The gizmo benchmark (ADR-0055 rule 21): each tool's layout plus hit test on a 1280 x 800 image.
+    # Like ecs_benchmark it only prints numbers.
+    add_executable(ith_gizmo_benchmark editor_core/GizmoBenchmark.cpp)
+    target_link_libraries(ith_gizmo_benchmark PRIVATE ith::editor_core)
+    set_target_properties(ith_gizmo_benchmark PROPERTIES
+        FOLDER "Ironthorn/Benchmarks"
+        COMPILE_WARNING_AS_ERROR ${IRONTHORN_WARNINGS_AS_ERRORS})
+    add_test(NAME gizmo_benchmark COMMAND ith_gizmo_benchmark)
+    set_tests_properties(gizmo_benchmark PROPERTIES LABELS "benchmark" TIMEOUT 600)
 
     # The Play In Editor benchmark (docs/specs/play-in-editor.md, requirements 46 to 48): start and Stop
     # with 10 000 entities and the session's work per tick. Like ecs_benchmark it only prints numbers.

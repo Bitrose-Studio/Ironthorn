@@ -1,8 +1,9 @@
 #pragma once
 
-// The translate gizmo's math (ADR-0042 rules 23, 24 and 26), pure and without any UI or GPU: the
-// pick ray through a pixel of a viewport image, the handles' screen-space layout and hit test, the
-// closest point on an axis or a plane to a ray, the drag's world-space delta and snapping.
+// The gizmos' math (ADR-0042 rules 23, 24 and 26; ADR-0055 rules 4 to 8), pure and without any UI or
+// GPU: the pick ray through a pixel of a viewport image; the translate gizmo's handles on screen,
+// their hit test, the closest point on an axis or a plane to a ray, the drag's world-space delta and
+// snapping; and the rotate gizmo's rings on screen, their hit test, the drag's angle and snapping.
 //
 //   const ith::GizmoFrame frame = ith::gizmoFrame(world.worldMatrixOf(primary), ith::GizmoSpace::World);
 //   const std::optional<ith::GizmoLayout> layout =
@@ -15,19 +16,35 @@
 //       moved = ith::snapGizmo(*delta, frame, 0.1f); // or *delta without snapping
 //   }
 //
+//   // The rotate gizmo:
+//   const std::optional<ith::GizmoRingLayout> rings =
+//       ith::layoutGizmoRings(camera, imageSize, frame, ith::kGizmoArrowLength * displayScale);
+//   const ith::GizmoHandle ring = ith::hitGizmoRings(*rings, pressPixel, ith::kGizmoGrabTolerance * displayScale);
+//   std::optional<ith::GizmoRingGrab> turn = ith::grabGizmoRing(camera, imageSize, frame, *rings, ring, pressPixel);
+//   // every frame of the drag, in radians:
+//   const float angle = ith::snapGizmoAngle(ith::dragGizmoRing(*turn, pixel), ith::kPi / 18.0f);
+//   const ith::Quat rotation = glm::angleAxis(angle, turn->axis);
+//
 // Pixels are image pixels: window pixels from the viewport image's top-left corner, x right and y
 // down, over an image `imageSize` pixels large. The camera's projection is the viewport's
 // (ADR-0046): its horizontal fovX across the image's width and verticalFov(fovX, aspect) up it, so a
 // pixel's ray and a point's pixel agree with what the viewport draws.
 //
-// The gizmo has three axis handles (X, Y, Z: the frame's axes) and three plane handles (XY, YZ, XZ:
-// squares between two axes). Its size on screen is constant: an arrow is `arrowPixels` long when
-// its axis is seen side-on. An axis seen nearly end-on, or a plane seen nearly edge-on, fades out and
-// can't be grabbed (opacity 0), so a drag never starts where moving the mouse would move the entity
-// by unbounded amounts. During a drag, a ray nearly parallel to the dragged axis or plane, or one
-// whose closest point lies behind the camera, gives no position (the drag keeps its last one), and
+// The translate gizmo has three axis handles (X, Y, Z: the frame's axes) and three plane handles (XY,
+// YZ, XZ: squares between two axes). Its size on screen is constant: an arrow is `arrowPixels` long
+// when its axis is seen side-on. An axis seen nearly end-on, or a plane seen nearly edge-on, fades out
+// and can't be grabbed (opacity 0), so a drag never starts where moving the mouse would move the
+// entity by unbounded amounts. During a drag, a ray nearly parallel to the dragged axis or plane, or
+// one whose closest point lies behind the camera, gives no position (the drag keeps its last one), and
 // the drag's reach is clamped to kGizmoMaxReach times the gizmo's distance from the camera: nothing
-// explodes. All functions are pure and thread-safe.
+// explodes.
+//
+// The rotate gizmo has three rings (handles X, Y, Z: the ring about that axis, in the plane normal to
+// it), each `radiusPixels` in radius at the pivot's depth. A ring's half on the camera's side is its
+// front, grabbable except where its tangent points nearly at the camera; its back half is never
+// grabbable. A drag turns by the pointer's travel along the grabbed point's tangent on screen divided
+// by the radius in pixels: linear, signed (positive is right-handed about the axis) and unbounded,
+// and it works on a ring seen edge-on. All functions are pure and thread-safe.
 
 #include "ith/editor_core/EditorCamera.h"
 #include "ith/math/Geometry.h"
@@ -46,7 +63,8 @@ enum class GizmoSpace : std::uint8_t {
     Local, // the primary selected entity's rotation
 };
 
-// A handle of the translate gizmo; None: no handle.
+// A handle of a gizmo; None: no handle. X, Y and Z are the translate gizmo's arrows and the rotate
+// gizmo's rings (the ring about that axis); the planes are the translate gizmo's.
 enum class GizmoHandle : std::uint8_t {
     None,
     X,
@@ -57,20 +75,23 @@ enum class GizmoHandle : std::uint8_t {
     XZ,
 };
 
-// An arrow's length on screen, in logical points (times the display scale in pixels), when its axis
-// is seen side-on.
+// An arrow's length on screen, and a rotate ring's radius (ADR-0055 rule 4), in logical points (times
+// the display scale in pixels), when its axis is seen side-on.
 inline constexpr float kGizmoArrowLength = 100.0f;
 
 // Where a plane square starts along both of its axes, and its side, as fractions of the arrow length.
 inline constexpr float kGizmoPlaneOffset = 0.2f;
 inline constexpr float kGizmoPlaneSize = 0.25f;
 
-// How far from an arrow a press still grabs it, in logical points (times the display scale in pixels).
+// How far from an arrow or a ring a press still grabs it, in logical points (times the display scale
+// in pixels).
 inline constexpr float kGizmoGrabTolerance = 6.0f;
 
 // How squarely a handle must face the camera to be drawn and grabbed: for an axis the sine of its
 // angle to the view direction, for a plane the cosine of its normal's. At kGizmoHiddenFacing or less
-// the handle is hidden (opacity 0); from there it fades in, opaque from kGizmoOpaqueFacing.
+// the handle is hidden (opacity 0); from there it fades in, opaque from kGizmoOpaqueFacing. A ring's
+// segment is grabbable only where the sine of its tangent's angle to the view direction is above
+// kGizmoHiddenFacing; rings don't fade.
 inline constexpr float kGizmoHiddenFacing = 0.1f;
 inline constexpr float kGizmoOpaqueFacing = 0.2f;
 
@@ -177,5 +198,121 @@ struct GizmoGrab {
 // snapping happens in gizmo space. Precondition (asserted): `step` is finite and positive; otherwise
 // `delta` unchanged.
 [[nodiscard]] Vec3 snapGizmo(const Vec3& delta, const GizmoFrame& frame, float step) noexcept;
+
+// How many points each rotate ring is sampled at (ADR-0055 rule 4).
+inline constexpr std::size_t kGizmoRingPoints = 64;
+
+// The opacity a ring's back half, and the swept arc's fill, are drawn at (ADR-0055 rules 4 and 9).
+inline constexpr float kGizmoFaintOpacity = 0.25f;
+
+// How one segment of a rotate ring shows (ADR-0055 rule 4).
+enum class GizmoRingPart : std::uint8_t {
+    Hidden,    // an end not in front of the near plane: not drawn, not grabbed
+    Back,      // beyond the plane through the pivot facing the camera: drawn faint, not grabbed
+    Front,     // on the camera's side, its tangent pointing nearly at the camera: opaque, not grabbed
+    Grabbable, // on the camera's side: opaque and grabbed
+};
+
+// The rotate gizmo's rings on screen, in image pixels. Ring `axis` lies in the plane normal to frame
+// axis `axis`; its point i is at the angle 2 pi i / kGizmoRingPoints from the ring's first axis
+// toward its second (gizmoRingAxes), and its segment i runs from point i to point i + 1 (the last
+// one back to point 0).
+struct GizmoRingLayout {
+    // The pivot's pixel.
+    Vec2 center{0.0f};
+    // The rings' radius on screen when seen face-on, in pixels: layoutGizmoRings's `radiusPixels`.
+    float radiusPixels = 0.0f;
+    // The rings' radius in the world, in metres: what shows radiusPixels large at the pivot's depth.
+    float radius = 0.0f;
+    // Each ring's points, by axis. A point not in front of the near plane is at the centre, and the
+    // segments that touch it are Hidden.
+    std::array<std::array<Vec2, kGizmoRingPoints>, 3> points{};
+    // How each ring's segments show, by axis.
+    std::array<std::array<GizmoRingPart, kGizmoRingPoints>, 3> parts{};
+    // How near each segment's middle is to the camera, by axis: its offset from the pivot along the
+    // unit direction to the camera, as a fraction of the radius (1 nearest, -1 farthest). Where
+    // segments of a ring overlap on screen (a ring seen edge-on), the press takes the nearer one.
+    std::array<std::array<float, kGizmoRingPoints>, 3> nearness{};
+};
+
+// The two frame axes ring `axis` (0 to 2) is drawn from: axis + 1 and axis + 2, modulo 3 (X: Y and Z,
+// Y: Z and X, Z: X and Y). Precondition (asserted): axis < 3; otherwise X's.
+[[nodiscard]] std::array<std::size_t, 2> gizmoRingAxes(std::size_t axis) noexcept;
+
+// The rings of the rotate gizmo at `frame` seen by `camera` in an image `imageSize` pixels large,
+// each `radiusPixels` in radius at the pivot's depth (kGizmoArrowLength times the display scale). A
+// segment is Back when its middle lies beyond the plane through the pivot facing the camera (a ring
+// facing the camera is all front); else Front when the sine of its tangent's angle to the direction
+// from the camera to it is at most kGizmoHiddenFacing (the ends of a ring seen edge-on); else
+// Grabbable. std::nullopt when the pivot is not in front of the near plane, the image has no area or
+// the radius in the world isn't finite and positive: no gizmo is shown. Precondition (asserted):
+// `radiusPixels` is finite and positive; otherwise std::nullopt.
+[[nodiscard]] std::optional<GizmoRingLayout> layoutGizmoRings(const EditorCamera& camera, Vec2 imageSize,
+                                                              const GizmoFrame& frame, float radiusPixels) noexcept;
+
+// The ring a press at `pixel` grabs: None within `tolerance` pixels of the centre (the pivot picks,
+// also where a ring seen edge-on crosses it); else the ring of the nearest Grabbable segment within
+// `tolerance` pixels (segments within about a pixel of the nearest count as as near, and of those
+// the one nearer the camera is taken: GizmoRingLayout::nearness); else None (the rings' inside, their back halves and everything else pick or
+// orbit).
+[[nodiscard]] GizmoHandle hitGizmoRings(const GizmoRingLayout& layout, Vec2 pixel, float tolerance) noexcept;
+
+// A rotate drag's start (ADR-0055 rule 6).
+struct GizmoRingGrab {
+    // The grabbed ring: X, Y or Z.
+    GizmoHandle handle = GizmoHandle::None;
+    // The gizmo's frame at the press; its origin is the pivot.
+    GizmoFrame frame;
+    // The world-space axis the drag turns about, unit length: the ring's frame axis.
+    Vec3 axis{0.0f, 1.0f, 0.0f};
+    // The grabbed point on the ring, in the world.
+    Vec3 point{0.0f};
+    // The press, in image pixels.
+    Vec2 pixel{0.0f};
+    // The unit screen direction the grabbed point moves in as the angle grows: the tangent
+    // axis x (point - pivot) projected to the screen.
+    Vec2 tangent{1.0f, 0.0f};
+    // The ring's radius in pixels (GizmoRingLayout::radiusPixels).
+    float radiusPixels = 1.0f;
+};
+
+// Starts a rotate drag of ring `handle` of the gizmo at `frame` (the frame `layout` was made for, seen
+// by `camera` in an image `imageSize` pixels large) at the press `pixel`: the grabbed point is the
+// ring's point nearest to the press on its nearest Grabbable segment, ties broken toward the camera
+// as hitGizmoRings breaks them. std::nullopt when `handle` is
+// not a ring, the ring has no Grabbable segment, the image has no area, or the grabbed point's
+// tangent doesn't project to a direction on screen.
+[[nodiscard]] std::optional<GizmoRingGrab> grabGizmoRing(const EditorCamera& camera, Vec2 imageSize,
+                                                         const GizmoFrame& frame, const GizmoRingLayout& layout,
+                                                         GizmoHandle handle, Vec2 pixel) noexcept;
+
+// The angle, in radians, dragging `grab` to `pixel` gives: the pointer's travel from the press along
+// grab.tangent divided by grab.radiusPixels. Signed (positive turns right-handed about grab.axis),
+// linear and unbounded: it goes on past half a turn and a full turn without wrapping. A pixel that
+// isn't finite gives an angle that isn't.
+[[nodiscard]] float dragGizmoRing(const GizmoRingGrab& grab, Vec2 pixel) noexcept;
+
+// `angle` rounded to the nearest multiple of `step`, both in radians; negative angles alike.
+// Precondition (asserted): `step` is finite and positive; otherwise `angle` unchanged.
+[[nodiscard]] float snapGizmoAngle(float angle, float step) noexcept;
+
+// The swept arc of a rotate drag on screen, in image pixels (ADR-0055 rule 9).
+struct GizmoRingSweep {
+    // The pivot's pixel: the fill fans out from it.
+    Vec2 center{0.0f};
+    // The arc's points: the first at the grabbed point, then at most 2 pi / kGizmoRingPoints apart
+    // along the ring, the last at the grabbed point turned by the swept angle.
+    std::array<Vec2, kGizmoRingPoints + 1> points{};
+    // How many of `points` are used: 0 when the angle is a whole number of turns, else 2 to
+    // kGizmoRingPoints + 1.
+    std::size_t count = 0;
+};
+
+// The arc `grab`'s ring sweeps when turned by `angle` radians from the grabbed point, past a full turn
+// the angle modulo a full turn (keeping its sign), seen by `camera` in an image `imageSize` pixels
+// large; std::nullopt when the pivot or a point of the arc is not in front of the near plane, the
+// image has no area, or the angle isn't finite.
+[[nodiscard]] std::optional<GizmoRingSweep> sweepGizmoRing(const EditorCamera& camera, Vec2 imageSize,
+                                                           const GizmoRingGrab& grab, float angle) noexcept;
 
 } // namespace ith
