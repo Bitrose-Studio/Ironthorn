@@ -140,7 +140,8 @@ std::optional<ViewportGizmo> viewportGizmo(const EditorSession& session, const V
             .ring = state.gizmoRing->handle,
             .sweep = sweepGizmoRing(state.camera, state.imageSize, *state.gizmoRing, state.gizmoAngle)
                          .value_or(GizmoRingSweep{.center = rings->center}),
-            .degrees = glm::degrees(state.gizmoAngle)};
+            .degrees = glm::degrees(state.gizmoAngle),
+            .pointer = state.gizmoPointer};
     }
     return gizmo;
 }

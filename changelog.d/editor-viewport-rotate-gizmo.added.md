@@ -7,4 +7,6 @@
   away from the editor puts everything back, Alt at the press turns copies instead, and a drag
   that ends where it began records nothing. Several selected entities orbit the primary's pivot
   and turn with it, also under rotated, scaled or mirrored parents. The pivot and the inside of the
-  rings still select.
+  rings still select. Each ring's far half is drawn faint, and the ring under the pointer is
+  highlighted. While dragging, only the dragged ring shows, with the swept arc filled and the
+  signed angle in degrees next to the pointer (`+37.5°`).

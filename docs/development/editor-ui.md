@@ -561,25 +561,43 @@ world's `identity` from its copy, because its texel names an entity of a world n
 there (world ids and slots are reused, so the texel can't tell). A refused selection is logged in
 the category `Viewport`.
 
-**Translate gizmo** (ADR-0042 rules 24 to 26). When the instance shows a gizmo
-(`viewportGizmo()`, [editor core](editor-core.md#gizmos): the Translate tool, a
-selection, not game view), `draw()` draws it over the image at the primary's pivot. It uses the
-window's draw list, after the image, clipped to it. So the gizmo is always on top of the scene and
-needs no scene render, while a floating window or a popup over the image (the snap-step list, for
-one) still covers it, as it covers the image's clicks. The geometry is editor core's layout in image
-pixels at the UI's display scale:
+**Gizmos** (ADR-0042 rules 24 to 26,
+[ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 4 and 9). When the
+instance shows a gizmo (`viewportGizmo()`, [editor core](editor-core.md#gizmos): the Translate or
+Rotate tool, a selection, not game view), `draw()` draws it over the image at the primary's pivot.
+It uses the window's draw list, after the image, clipped to it. So the gizmo is always on top of the
+scene and needs no scene render, while a floating window or a popup over the image (the snap-step
+list, for one) still covers it, as it covers the image's clicks. The geometry is editor core's
+layout in image pixels at the UI's display scale. The translate gizmo has:
 
 - three arrows of 100 points, in the theme's `gizmoAxisX`, `gizmoAxisY` and `gizmoAxisZ`;
-- three plane squares, translucent, each in the colour of the axis normal to it;
-- the handle a drag holds (`ViewportState::gizmoDrag`), or else the one under the pointer while
-  the image is hovered with a valid mouse position, in `gizmoHovered`, hit-tested exactly as the
-  viewport consumer hit-tests a press. While the consumer holds another drag (orbit, pan, fly) or a
-  dead gizmo drag after Esc, the platform backend hides the mouse from ImGui, so nothing is
-  highlighted; the theme colours come from `srgbColor()`, shared with `applyTheme`.
+- three plane squares, translucent, each in the colour of the axis normal to it.
 
-Handles fade as they turn end-on or edge-on and vanish when they can't be grabbed. The viewport
-consumer runs the drag itself; a preview changes the document, so the scene re-renders by the
-redraw rule. `drawnGizmo(instance)` tells tests whether a gizmo was drawn and what it highlighted.
+The rotate gizmo has three rings of 100 points in radius, in the same axis colours. Each ring's back
+half is drawn first at `kGizmoFaintOpacity` (25 %), then the front halves opaque over every back
+half; each run of segments of one kind is one polyline.
+
+In both, the handle a drag holds (`ViewportState::gizmoDrag`), or else the one under the pointer
+while the image is hovered with a valid mouse position, is drawn in `gizmoHovered` and wider. It is
+hit-tested exactly as the viewport consumer hit-tests a press (`hitGizmo` or `hitGizmoRings`), so
+the pivot and the rings' inside highlight nothing. While the consumer holds another drag (orbit,
+pan, fly) or a dead gizmo drag after Esc, the platform backend hides the mouse from ImGui, so nothing
+is highlighted. The theme colours come from `srgbColor()`, shared with `applyTheme`.
+
+While a rotate drag is held (`ViewportGizmo::rotation`), only the dragged ring is drawn, in
+`gizmoHovered`. Under it, the swept arc is filled from the pivot in `gizmoHovered` at 25 %; it is
+concave past half a turn, and past a full turn it shows the angle modulo 360°. Over it, the signed
+angle in degrees with one decimal (`+37.5°`, `+0.0°` back at the start) sits on a backdrop below and
+right of the pointer the drag last previewed at (`ViewportGizmoRotation::pointer`; ImGui doesn't see
+the pointer during a held viewport drag), also once the pointer has left the image (the drag goes
+on), moved left and up as needed to stay inside the image. After the release or Esc the three rings
+come back.
+
+Translate handles fade as they turn end-on or edge-on and vanish when they can't be grabbed; rings
+don't fade. The viewport consumer runs the drag itself; a preview changes the document, so the
+scene re-renders by the redraw rule. `drawnGizmo(instance)` tells tests what was drawn
+(`ViewportGizmoDrawn`): the tool, the highlighted handle, how many rings, the swept arc's point
+count and the angle's text.
 
 **Toolbar.** Above the image, every control runs a command and changes nothing itself:
 
@@ -939,11 +957,17 @@ and 1 when it failed.
   copied pick completing after its viewport is hidden, and clicks on hidden viewports, after
   `invalidate()`, with RMB or as a drag dropped, and UI frames without a device frame not counting
   toward a pick; and the translate gizmo: drawn with the
-  translate tool and a selection and not with the rotate or scale tool, in game view or without a
-  selection, the hovered arrow highlighted without a scene render, no highlight under a floating
-  window, and a drag through the UI highlighted while held, re-rendering the scene, as one
+  translate tool and a selection, without rings, and not with the scale tool, in game view or
+  without a selection, the hovered arrow highlighted without a scene render, no highlight under a
+  floating window, and a drag through the UI highlighted while held, re-rendering the scene, as one
   "Translate" undo entry; no highlight during an orbit over a handle or after Esc while the dead
-  drag is held, and a pick copied before a drag began dropped without changing the selection); and
+  drag is held, and a pick copied before a drag began dropped without changing the selection; and
+  the rotate gizmo: three rings with no feedback at rest, the hovered ring highlighted without a
+  scene render and the pivot highlighting nothing, none in game view or without a selection, and a
+  drag through the UI drawing only the dragged ring, its swept arc and the angle (`+30.0°` snapped,
+  `-37.5°` unsnapped, `+0.0°` and nothing swept back at the press, which records nothing), the
+  angle kept inside the image next to a pointer that has left it, a drag of a ring seen edge-on,
+  then three rings without feedback after the release (one "Rotate" entry) or after Esc); and
   Play In Editor's UI (`PlayInEditorUiTests.cpp`, see [Tests of the panels](#tests-of-the-panels)).
 - `editor_automation_null` and `editor_automation_gpu` (label `sample`, the second also `gpu`):
   `ironthorn_editor` on SDL's offscreen driver runs `tests/editor/open_edit_save_reopen.json` in a
@@ -980,19 +1004,20 @@ and 1 when it failed.
   cube and clicks empty space: the selection must be the cube, both, the sphere, then nothing. The
   id target is never shown, so it changes no golden image. A fourth golden image shows the default
   scene with the cube selected and the translate gizmo over it
-  (`golden/viewport_gizmo_<backend>.ppm`). A play picking test on each backend starts Simulate with
-  the sphere selected, lifts the cube 1.5 m in the game world only, and clicks the lifted cube, the
-  level's cube position (now empty in the game world) and, with Shift, the sphere: the play
-  selection must be the cube, nothing, then the sphere, and the editor selection the sphere
-  throughout (spec requirement 32). The helpers of
-  the golden tests are in `GoldenImage.h`.
+  (`golden/viewport_gizmo_<backend>.ppm`), and a fifth the same with the rotate gizmo's three rings
+  (`golden/viewport_rotate_gizmo_<backend>.ppm`). A play picking test on each backend starts
+  Simulate with the sphere selected, lifts the cube 1.5 m in the game world only, and clicks the
+  lifted cube, the level's cube position (now empty in the game world) and, with Shift, the sphere:
+  the play selection must be the cube, nothing, then the sphere, and the editor selection the
+  sphere throughout (spec requirement 32). The helpers of the golden tests are in `GoldenImage.h`.
 - `imgui_confined` and `imgui_confined_refuses_imgui_outside_editor_ui` (label `lint`).
 
 ## Not here yet
 
 - Asset pickers in Details; the toolbar's place-actor menu and build controls.
 - The capture hint names Shift + F1 whatever the keymap binds.
-- In the viewport: the rotate and scale gizmos and the gizmo's centre handle, the selection
+- In the viewport: the scale gizmo, the rotate gizmo's camera-facing ring and trackball, translate's
+  centre handle, the selection
   outline, and marquee selection; the active viewport for Add Shape is always `ith.viewport.1`.
 - A shader cache for the UI and viewport shaders (with the shader cache of ADR-0011 rule 8).
 - Save and folder dialogs, and a Quit command with the Save / Don't Save / Cancel dialog.

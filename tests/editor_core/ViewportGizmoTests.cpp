@@ -60,6 +60,10 @@ bool same(const Vec3& a, const Vec3& b, float epsilon = kEpsilon) {
     return glm::all(glm::epsilonEqual(a, b, epsilon));
 }
 
+bool same(const Vec2& a, const Vec2& b, float epsilon = kEpsilon) {
+    return glm::all(glm::epsilonEqual(a, b, epsilon));
+}
+
 std::string number(float value) {
     std::array<char, 32> text{};
     const std::to_chars_result written = std::to_chars(text.data(), text.data() + text.size(), value);
@@ -865,6 +869,7 @@ TEST_SUITE("editor_core.viewport_rotate") {
         CHECK(fixture.state().gizmoDrag == GizmoHandle::Y);
         REQUIRE(fixture.state().gizmoRing.has_value());
         CHECK(fixture.state().gizmoRing->handle == GizmoHandle::Y);
+        CHECK(same(fixture.state().gizmoPointer, ring - fixture.state().imagePosition)); // the press at first
         CHECK(fixture.session.document().transactions().isOpen());
 
         // Previewed by update(), once per frame: 30 degrees about world +Y.
@@ -875,11 +880,18 @@ TEST_SUITE("editor_core.viewport_rotate") {
         CHECK(sameRotation(fixture.rotationOf(1), about(30.0f, ith::kWorldUp) * start));
         CHECK(same(fixture.translationOf(1), Vec3{0.0f, 0.5f, 0.0f})); // it turns about its own pivot
         CHECK(fixture.state().gizmoAngle == doctest::Approx(glm::radians(30.0f)));
+        // The pointer of the preview, for the panel to draw the angle next to.
+        CHECK(same(fixture.state().gizmoPointer, target - fixture.state().imagePosition));
+        const std::optional<ith::ViewportGizmo> held = ith::viewportGizmo(fixture.session, fixture.state(), 1.0f);
+        REQUIRE(held.has_value());
+        REQUIRE(held->rotation.has_value());
+        CHECK(same(held->rotation->pointer, target - fixture.state().imagePosition));
 
         fixture.events({release(target.x, target.y)});
         CHECK_FALSE(fixture.viewports.holdsDrag());
         CHECK(fixture.state().gizmoDrag == GizmoHandle::None);
         CHECK_FALSE(fixture.state().gizmoRing.has_value());
+        CHECK(same(fixture.state().gizmoPointer, Vec2{0.0f}));
         CHECK_FALSE(fixture.state().click.has_value());
         REQUIRE(fixture.undoEntries() == entries + 1);
         CHECK(fixture.session.document().history().entries().back().name == "Rotate");

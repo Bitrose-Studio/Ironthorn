@@ -58,6 +58,9 @@ struct ViewportGizmoRotation {
     GizmoRingSweep sweep;
     // The angle last applied, in degrees: signed and unbounded, snapped when rotate snapping is on.
     float degrees = 0.0f;
+    // The pointer the drag last previewed at, in image pixels (ViewportState::gizmoPointer): the
+    // angle is drawn next to it. It can lie outside the image.
+    Vec2 pointer{0.0f};
 };
 
 // The gizmo a viewport shows: the tool's handles at its frame on the image.

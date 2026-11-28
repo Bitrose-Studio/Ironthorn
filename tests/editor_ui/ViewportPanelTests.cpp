@@ -8,9 +8,13 @@
 // target and click picking (ADR-0042 rules 21 and 22): a click is copied in the next frame and
 // applied kFramesInFlight frames later, a newer click replaces one being read, and hidden viewports
 // and invalidate() treat picks as documented; and the translate gizmo (ADR-0042 rules 24 to 26):
-// drawn only with the translate tool, a selection and outside game view, the hovered and the dragged
-// handle highlighted, with no scene render for itself, and a drag through the UI as one undo entry;
-// and the toolbar's per-tool snapping, presets and space button (ADR-0055 rules 13 and 19).
+// drawn with the translate tool, a selection and outside game view, not with the scale tool, the
+// hovered and the dragged handle highlighted, with no scene render for itself, and a drag through the
+// UI as one undo entry; and the toolbar's per-tool snapping, presets and space button (ADR-0055
+// rules 13 and 19); and the rotate gizmo (ADR-0055 rules 4 and 9): three rings with the hovered one
+// highlighted, and during a drag only the dragged ring, its swept arc and the signed angle (kept
+// inside the image when the pointer leaves it), gone again after the release or Esc, also for the yaw
+// ring seen edge-on.
 
 #include "ith/editor_ui/ViewportPanel.h"
 
@@ -56,6 +60,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 ITH_DECLARE_REFLECTION_MODULE(ecs)
@@ -180,6 +185,12 @@ struct ViewportFixture {
         return ui.lastGraph.find("'ViewportShapes'") != std::string::npos;
     }
 
+    // The handle the last draw()'s gizmo highlighted; std::nullopt when it drew none.
+    [[nodiscard]] std::optional<GizmoHandle> highlighted() const {
+        const std::optional<ViewportGizmoDrawn> drawn = panel->drawnGizmo(kInstance);
+        return drawn.has_value() ? std::optional(drawn->highlighted) : std::nullopt;
+    }
+
     EditorSession session;
     ViewportConsumer viewportInput;
     UiFixture ui;
@@ -189,6 +200,26 @@ struct ViewportFixture {
     // Also draws ith.viewport.2 in a window to the right.
     bool second = false;
 };
+
+// The middle of the rotate gizmo's Grabbable ring segment nearest the camera, in window pixels (the
+// image at `imagePosition`), and its ring; std::nullopt when no ring has one.
+std::optional<std::pair<Vec2, GizmoHandle>> nearestGrabbable(const ViewportGizmo& gizmo, Vec2 imagePosition) {
+    std::optional<std::pair<Vec2, GizmoHandle>> found;
+    float nearest = -2.0f;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        for (std::size_t segment = 0; segment < kGizmoRingPoints; ++segment) {
+            if (gizmo.rings.parts[axis][segment] != GizmoRingPart::Grabbable ||
+                gizmo.rings.nearness[axis][segment] <= nearest) {
+                continue;
+            }
+            nearest = gizmo.rings.nearness[axis][segment];
+            const Vec2 middle =
+                0.5f * (gizmo.rings.points[axis][segment] + gizmo.rings.points[axis][(segment + 1) % kGizmoRingPoints]);
+            found = std::pair(imagePosition + middle, gizmoAxisHandle(axis));
+        }
+    }
+    return found;
+}
 
 } // namespace
 
@@ -1021,7 +1052,7 @@ TEST_SUITE("editor_ui.viewport") {
         REQUIRE(
             fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
         fixture.frame();
-        CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::None); // drawn, nothing under the pointer
+        CHECK(fixture.highlighted() == GizmoHandle::None); // drawn, nothing under the pointer
 
         // The pointer on the Y arrow, hit-tested as the viewport consumer does.
         const std::optional<ViewportGizmo> gizmo =
@@ -1031,14 +1062,17 @@ TEST_SUITE("editor_ui.viewport") {
         fixture.ui.events({mouseMoved(arrow.x, arrow.y)});
         fixture.frame();
         fixture.frame();
-        CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::Y);
+        CHECK(fixture.highlighted() == GizmoHandle::Y);
         // The gizmo is UI: drawing and highlighting it re-render nothing.
         CHECK_FALSE(fixture.scenePassesInLastFrame());
 
-        SUBCASE("not with the rotate or scale tool") {
-            REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());
-            fixture.frame();
-            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+        SUBCASE("translate draws no rings; the scale tool draws no gizmo yet") {
+            const std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->tool == ViewportTool::Translate);
+            CHECK(drawn->rings == 0);
+            CHECK(drawn->sweepPoints == 0);
+            CHECK(drawn->angleLabel.empty());
             REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
             fixture.frame();
             CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
@@ -1058,7 +1092,7 @@ TEST_SUITE("editor_ui.viewport") {
             fixture.ui.events({mouseMoved(400.0f, 275.0f)});
             fixture.frame();
             fixture.frame();
-            CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::None);
+            CHECK(fixture.highlighted() == GizmoHandle::None);
         }
     }
 
@@ -1088,7 +1122,7 @@ TEST_SUITE("editor_ui.viewport") {
         static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
         const std::uint64_t renders = fixture.panel->renders();
         fixture.frame();
-        CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::Y);
+        CHECK(fixture.highlighted() == GizmoHandle::Y);
         CHECK(fixture.panel->renders() == renders + 1); // the preview changed a value: the scene redraws
         const Vec3 dragged = translation();
         CHECK(dragged.y > before.y + 0.05f);
@@ -1128,7 +1162,7 @@ TEST_SUITE("editor_ui.viewport") {
             fixture.ui.events({mouseMoved(arrow.x, arrow.y)});
             fixture.frame();
             fixture.frame();
-            CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::None);
+            CHECK(fixture.highlighted() == GizmoHandle::None);
             fixture.ui.events({release(MouseButton::Left, arrow.x, arrow.y)});
         }
         SUBCASE("after Esc the dead drag, still held, highlights nothing") {
@@ -1137,12 +1171,12 @@ TEST_SUITE("editor_ui.viewport") {
             fixture.ui.events({press(MouseButton::Left, arrow.x, arrow.y), mouseMoved(arrow.x, arrow.y - 30.0f)});
             static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
             fixture.frame();
-            CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::Y);
+            CHECK(fixture.highlighted() == GizmoHandle::Y);
             fixture.session.document().transactions().cancelOpen(); // what Esc does through the keymap
             static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
             fixture.frame();
             CHECK(fixture.viewportInput.holdsDrag());
-            CHECK(fixture.panel->drawnGizmo(kInstance) == GizmoHandle::None);
+            CHECK(fixture.highlighted() == GizmoHandle::None);
             fixture.ui.events({release(MouseButton::Left, arrow.x, arrow.y - 30.0f)});
         }
         SUBCASE("a pick copied before the drag began is dropped, not refused") {
@@ -1162,5 +1196,252 @@ TEST_SUITE("editor_ui.viewport") {
             fixture.ui.events({release(MouseButton::Left, arrow.x, arrow.y)});
         }
         CHECK_FALSE(fixture.viewportInput.holdsDrag());
+    }
+
+    TEST_CASE("the rotate tool draws three rings and highlights the hovered ring, without a scene render") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());
+        fixture.frame();
+        std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->tool == ViewportTool::Rotate);
+        CHECK(drawn->rings == 3);
+        CHECK(drawn->highlighted == GizmoHandle::None); // nothing under the pointer
+        CHECK(drawn->sweepPoints == 0);                 // the feedback only during a drag
+        CHECK(drawn->angleLabel.empty());
+
+        const std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        REQUIRE(gizmo->tool == ViewportTool::Rotate);
+        const std::optional<std::pair<Vec2, GizmoHandle>> grab =
+            nearestGrabbable(*gizmo, fixture.state().imagePosition);
+        REQUIRE(grab.has_value());
+        const Vec2 ring = grab->first;
+        const GizmoHandle expected = hitGizmoRings(gizmo->rings, ring - fixture.state().imagePosition,
+                                                   kGizmoGrabTolerance * fixture.ui.ui->displayScale());
+        REQUIRE(expected != GizmoHandle::None);
+        fixture.ui.events({mouseMoved(ring.x, ring.y)});
+        fixture.frame();
+        fixture.frame();
+        drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->highlighted == expected);
+        CHECK(drawn->rings == 3);
+        CHECK(drawn->angleLabel.empty());
+        CHECK_FALSE(fixture.scenePassesInLastFrame());
+
+        SUBCASE("the pivot highlights nothing: it picks") {
+            const Vec2 pivot = fixture.state().imagePosition + gizmo->rings.center;
+            fixture.ui.events({mouseMoved(pivot.x, pivot.y)});
+            fixture.frame();
+            CHECK(fixture.highlighted() == GizmoHandle::None);
+        }
+        SUBCASE("not in game view, nor without a selection") {
+            REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+            fixture.frame();
+            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+            REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+            REQUIRE(fixture.session.execute("ith.edit.select_none").hasValue());
+            fixture.frame();
+            CHECK_FALSE(fixture.panel->drawnGizmo(kInstance).has_value());
+        }
+    }
+
+    TEST_CASE("a rotate drag draws only the dragged ring, its swept arc and the signed angle, then three rings again") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());
+        fixture.frame();
+        const std::size_t entries = fixture.session.document().history().cursor();
+        const std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        const std::optional<std::pair<Vec2, GizmoHandle>> grab =
+            nearestGrabbable(*gizmo, fixture.state().imagePosition);
+        REQUIRE(grab.has_value());
+        const Vec2 at = grab->first;
+        fixture.ui.events({mouseMoved(at.x, at.y)});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, at.x, at.y)});
+        REQUIRE(fixture.viewportInput.gesture() == ViewportGesture::Gizmo);
+        REQUIRE(fixture.state().gizmoRing.has_value());
+        const GizmoRingGrab held = *fixture.state().gizmoRing;
+        // The pointer's travel along the grabbed tangent for an angle, in window pixels (scale 1).
+        const auto toward = [&held, at](float degrees) {
+            return at + held.tangent * (held.radiusPixels * glm::radians(degrees));
+        };
+        const auto dragTo = [&fixture](Vec2 pixel) {
+            fixture.ui.events({mouseMoved(pixel.x, pixel.y)});
+            static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+            fixture.frame();
+        };
+
+        // Snapped to the default 10 degrees.
+        dragTo(toward(32.0f));
+        std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->tool == ViewportTool::Rotate);
+        CHECK(drawn->rings == 1);
+        CHECK(drawn->highlighted == held.handle);
+        CHECK(drawn->sweepPoints >= 2);
+        CHECK(drawn->angleLabel == "+30.0\xC2\xB0");
+        CHECK(fixture.state().gizmoAngle == doctest::Approx(glm::radians(30.0f)));
+
+        // Unsnapped, the other way: the sign and one decimal.
+        // The store directly: commands are refused while the drag's transaction is open, and the drag
+        // reads the setting at each preview.
+        Viewports& viewports = fixture.session.viewports();
+        viewports.setSnap(ViewportTool::Rotate, false, viewports.snap(ViewportTool::Rotate).step);
+        dragTo(toward(-37.5f));
+        drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->rings == 1);
+        CHECK(drawn->sweepPoints >= 2);
+        CHECK(drawn->angleLabel == "-37.5\xC2\xB0");
+
+        SUBCASE("back at the press: nothing swept, +0.0 degrees, and no entry") {
+            dragTo(at);
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->rings == 1);
+            CHECK(drawn->sweepPoints == 0);
+            CHECK(drawn->angleLabel == "+0.0\xC2\xB0");
+            fixture.ui.events({release(MouseButton::Left, at.x, at.y)});
+            fixture.frame();
+            CHECK(fixture.session.document().history().cursor() == entries);
+        }
+        SUBCASE("released: one Rotate entry, and three rings without feedback") {
+            const Vec2 end = toward(-37.5f);
+            fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+            fixture.frame();
+            CHECK_FALSE(fixture.viewportInput.holdsDrag());
+            CHECK(fixture.session.document().history().cursor() == entries + 1);
+            CHECK(fixture.session.document().history().entries().back().name == "Rotate");
+            fixture.frame();
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->rings == 3);
+            CHECK(drawn->sweepPoints == 0);
+            CHECK(drawn->angleLabel.empty());
+        }
+        SUBCASE("past the image's edge the angle follows the pointer, kept inside the image") {
+            const Vec2 image = fixture.state().imagePosition;
+            const Vec2 size = fixture.state().imageSize;
+            // Inside the image (the pointer is still where the drag above left it): below and right of
+            // the pointer.
+            const Vec2 inside = toward(-37.5f) - image;
+            CHECK(drawn->angleMin.x > inside.x);
+            CHECK(drawn->angleMin.y > inside.y);
+            CHECK(drawn->angleMin.x < inside.x + 30.0f);
+            CHECK(drawn->angleMin.y < inside.y + 30.0f);
+
+            // Right of the image at its mid-height: the drag goes on, the angle stays at the pointer's
+            // height, against the image's right edge.
+            const Vec2 right{image.x + size.x + 60.0f, image.y + 0.5f * size.y};
+            dragTo(right);
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->rings == 1);
+            CHECK_FALSE(drawn->angleLabel.empty());
+            CHECK(drawn->angleMax.x <= size.x);
+            CHECK(drawn->angleMax.x > size.x - 1.0f);
+            CHECK(drawn->angleMin.x > 0.0f);
+            CHECK(drawn->angleMin.y > 0.5f * size.y);
+            CHECK(drawn->angleMin.y < 0.5f * size.y + 30.0f);
+
+            // Below and right of the image: in its bottom-right corner.
+            const Vec2 corner{image.x + size.x + 60.0f, image.y + size.y + 60.0f};
+            dragTo(corner);
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->angleMax.x <= size.x);
+            CHECK(drawn->angleMax.x > size.x - 1.0f);
+            CHECK(drawn->angleMax.y <= size.y);
+            CHECK(drawn->angleMax.y > size.y - 1.0f);
+            CHECK(drawn->angleMin.x > 0.0f);
+            CHECK(drawn->angleMin.y > 0.0f);
+
+            fixture.ui.events({release(MouseButton::Left, corner.x, corner.y)});
+            fixture.frame();
+            CHECK_FALSE(fixture.viewportInput.holdsDrag());
+        }
+        SUBCASE("after Esc the dead drag, still held, draws three rings and no feedback") {
+            fixture.session.document().transactions().cancelOpen(); // what Esc does through the keymap
+            static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+            fixture.frame();
+            CHECK(fixture.viewportInput.holdsDrag());
+            drawn = fixture.panel->drawnGizmo(kInstance);
+            REQUIRE(drawn.has_value());
+            CHECK(drawn->rings == 3);
+            CHECK(drawn->highlighted == GizmoHandle::None);
+            CHECK(drawn->sweepPoints == 0);
+            CHECK(drawn->angleLabel.empty());
+            const Vec2 end = toward(-37.5f);
+            fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+            fixture.frame();
+            CHECK(fixture.session.document().history().cursor() == entries);
+        }
+    }
+
+    TEST_CASE("a rotate drag of the yaw ring seen edge-on at eye level draws its ring and angle") {
+        ViewportFixture fixture;
+        REQUIRE(
+            fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
+        REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());
+        fixture.frame();
+        std::optional<ViewportGizmo> gizmo =
+            viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        // The camera level with the pivot, looking straight ahead at it: the Y ring is a line on screen.
+        fixture.state().camera.position.y = gizmo->frame.origin.y;
+        fixture.state().camera.pitch = 0.0f;
+        fixture.frame();
+        gizmo = viewportGizmo(fixture.session, fixture.state(), fixture.ui.ui->displayScale());
+        REQUIRE(gizmo.has_value());
+        const float tolerance = kGizmoGrabTolerance * fixture.ui.ui->displayScale();
+        const Vec2 image = fixture.state().imagePosition;
+
+        // A grabbable point of the Y ring away from the pivot (which picks) that grabs the Y ring.
+        std::optional<Vec2> found;
+        for (std::size_t segment = 0; segment < kGizmoRingPoints && !found.has_value(); ++segment) {
+            const Vec2 middle =
+                0.5f * (gizmo->rings.points[1][segment] + gizmo->rings.points[1][(segment + 1) % kGizmoRingPoints]);
+            if (gizmo->rings.parts[1][segment] == GizmoRingPart::Grabbable &&
+                glm::length(middle - gizmo->rings.center) > 3.0f * tolerance &&
+                hitGizmoRings(gizmo->rings, middle, tolerance) == GizmoHandle::Y) {
+                found = image + middle;
+            }
+        }
+        REQUIRE(found.has_value());
+        const Vec2 at = *found;
+        const std::size_t entries = fixture.session.document().history().cursor();
+        fixture.ui.events({mouseMoved(at.x, at.y)});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, at.x, at.y)});
+        REQUIRE(fixture.state().gizmoRing.has_value());
+        const GizmoRingGrab held = *fixture.state().gizmoRing;
+        CHECK(held.handle == GizmoHandle::Y);
+
+        const Vec2 end = at + held.tangent * (held.radiusPixels * glm::radians(32.0f));
+        fixture.ui.events({mouseMoved(end.x, end.y)});
+        static_cast<void>(fixture.viewportInput.update(1.0f / 60.0f));
+        fixture.frame();
+        std::optional<ViewportGizmoDrawn> drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->rings == 1);
+        CHECK(drawn->highlighted == GizmoHandle::Y);
+        CHECK(drawn->angleLabel == "+30.0\xC2\xB0");
+
+        fixture.ui.events({release(MouseButton::Left, end.x, end.y)});
+        fixture.frame();
+        CHECK(fixture.session.document().history().cursor() == entries + 1);
+        drawn = fixture.panel->drawnGizmo(kInstance);
+        REQUIRE(drawn.has_value());
+        CHECK(drawn->rings == 3);
+        CHECK(drawn->angleLabel.empty());
     }
 }

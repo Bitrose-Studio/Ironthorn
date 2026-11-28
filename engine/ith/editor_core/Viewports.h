@@ -160,12 +160,16 @@ struct ViewportState {
     // viewport holds, so the panel highlights it; None without one. The viewport consumer sets it at
     // the press and clears it when the drag ends or Esc cancels it (ADR-0042 rule 25).
     GizmoHandle gizmoDrag = GizmoHandle::None;
-    // For a rotate drag held in this viewport: its grab at the press and the angle it last applied,
-    // in radians (signed, unbounded), from which viewportGizmo() gives the swept arc and the angle the
-    // panel draws (ADR-0055 rule 9). std::nullopt and 0 for a translate drag and without a drag; the
-    // viewport consumer sets and clears them with gizmoDrag.
+    // For a rotate drag held in this viewport: its grab at the press, the angle it last applied, in
+    // radians (signed, unbounded), and the pointer it last previewed at, in window pixels from the
+    // image's top-left corner (the press at first; outside the image once the pointer has left it),
+    // from which viewportGizmo() gives the swept arc, the angle and where the panel draws the angle
+    // (ADR-0055 rule 9). std::nullopt and zero for a translate drag and without a drag; the viewport
+    // consumer sets and clears them with gizmoDrag. The UI can't follow the pointer itself: it doesn't
+    // see the pointer while a viewport drag is held.
     std::optional<GizmoRingGrab> gizmoRing;
     float gizmoAngle = 0.0f;
+    Vec2 gizmoPointer{0.0f};
 
     // The image's width / height; 1 while the image has no area.
     [[nodiscard]] float aspect() const noexcept {

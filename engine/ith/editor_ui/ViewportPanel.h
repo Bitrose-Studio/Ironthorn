@@ -1,9 +1,9 @@
 #pragma once
 
-// ith::ViewportPanel: the Viewport panel (ADR-0042 rules 8 and 13 to 26, ADR-0040 rule 3, ADR-0053
-// decision 16), drawn from editor_core's Viewports store: a toolbar, and the world the instance
-// draws (the editor world, or the game world in the play viewport) rendered into a texture the
-// panel shows as an image.
+// ith::ViewportPanel: the Viewport panel (ADR-0042 rules 8 and 13 to 26, ADR-0055 rules 4 and 9,
+// ADR-0040 rule 3, ADR-0053 decision 16), drawn from editor_core's Viewports store: a toolbar, and the
+// world the instance draws (the editor world, or the game world in the play viewport) rendered into
+// a texture the panel shows as an image.
 //
 //   auto viewport = ith::ViewportPanel::create(session, ui, device, shaders); // compiled by the app
 //   ith::registerViewport(session.panels(), **viewport);  // "ith.viewport", instances 1 to 4
@@ -102,6 +102,15 @@
 // or else the one under the pointer while the image is hovered, hit-tested as the viewport consumer
 // hit-tests a press, is drawn in gizmoHovered. The viewport consumer runs the drag itself.
 //
+// The rotate gizmo (ADR-0055 rules 4 and 9), in the Rotate tool, the same way: three rings
+// kGizmoArrowLength points in radius in the axis colours, their back halves at kGizmoFaintOpacity
+// under the front ones, the held or hovered ring (hitGizmoRings) in gizmoHovered. While a rotate drag
+// is held (ViewportGizmo::rotation) only the dragged ring is drawn, in gizmoHovered, over its swept
+// arc filled from the pivot in gizmoHovered at kGizmoFaintOpacity, and the signed angle in degrees
+// with one decimal ("+37.5°") sits on a backdrop below and right of the pointer, also once the
+// pointer has left the image during the drag, kept inside the image. drawnGizmo()
+// reports what was drawn.
+//
 // The toolbar runs commands; nothing in it changes state directly: the transform tool
 // (ith.viewport.translate_tool, rotate_tool, scale_tool), the current tool's snapping and its step
 // from that tool's presets (ith.viewport.set_snap with the tool, snapPresets; ADR-0055 rule 19), the
@@ -118,6 +127,7 @@
 #include "ith/editor_core/Viewports.h"
 #include "ith/editor_ui/EditorUi.h"
 #include "ith/foundation/Expected.h"
+#include "ith/math/Types.h"
 #include "ith/render_graph/RenderGraph.h"
 #include "ith/rhi/Device.h"
 #include "ith/rhi/Resources.h"
@@ -178,6 +188,30 @@ struct ViewportToolbar {
     // The World/Local button's tooltip: "Scale is always along the selection's own axes" while it is
     // disabled, otherwise what the toggle does. Views a static string.
     std::string_view spaceTooltip;
+};
+
+// What draw() drew of an instance's gizmo over its image (ADR-0042 rule 24; ADR-0055 rules 4 and 9).
+struct ViewportGizmoDrawn {
+    // Whose handles: Translate (arrows and planes) or Rotate (rings).
+    ViewportTool tool = ViewportTool::Translate;
+    // The handle drawn in the theme's gizmoHovered: the one a drag holds, or else the one under the
+    // pointer; None for none.
+    GizmoHandle highlighted = GizmoHandle::None;
+    // How many rotate rings were drawn: 3, or 1 (the dragged ring) while a rotate drag is held; 0 for
+    // Translate.
+    std::size_t rings = 0;
+    // How many points the filled swept arc of a held rotate drag had (GizmoRingSweep::count): 0
+    // without one, when the angle is a whole number of turns, or when it can't be drawn (a point
+    // behind the near plane).
+    std::size_t sweepPoints = 0;
+    // The angle drawn next to the pointer while a rotate drag is held, in signed degrees with one
+    // decimal ("+37.5°"); empty otherwise.
+    std::string angleLabel;
+    // The angle's backdrop while a rotate drag is held, its top-left and bottom-right corners in image
+    // pixels: below and right of the pointer, also when the pointer has left the image, but kept
+    // inside the image. Zero otherwise.
+    Vec2 angleMin{0.0f};
+    Vec2 angleMax{0.0f};
 };
 
 // The compiled stages of viewportShapesShaderSource() and viewportGridShaderSource()
@@ -251,9 +285,8 @@ public:
     // The same for `instance`'s id target, which exists exactly when the colour target does.
     [[nodiscard]] std::optional<rhi::TextureDesc> idTarget(std::string_view instance) const;
 
-    // The handle highlighted in the translate gizmo `instance` drew in its last draw() (None when
-    // none was), or std::nullopt when it drew no gizmo.
-    [[nodiscard]] std::optional<GizmoHandle> drawnGizmo(std::string_view instance) const;
+    // The gizmo `instance` drew in its last draw(), or std::nullopt when it drew none.
+    [[nodiscard]] std::optional<ViewportGizmoDrawn> drawnGizmo(std::string_view instance) const;
 
     // The play overlay `instance` drew in its last draw(), or std::nullopt when it drew none (it is
     // not the play viewport, or no session runs).

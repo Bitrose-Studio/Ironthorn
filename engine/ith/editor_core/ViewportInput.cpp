@@ -240,6 +240,7 @@ bool ViewportConsumer::beginGizmo(std::size_t index, Vec2 press, bool alt) {
     state.gizmoDrag = handle;
     state.gizmoRing = ring;
     state.gizmoAngle = 0.0f;
+    state.gizmoPointer = ring.has_value() ? pixel : Vec2{0.0f};
     // A click waiting to be picked would select during the drag's transaction, which refuses it.
     for (std::size_t viewport = 0; viewport < kMaxViewports; ++viewport) {
         m_viewports->at(viewport).click.reset();
@@ -263,6 +264,7 @@ void ViewportConsumer::releaseGizmo(std::size_t viewport) noexcept {
     state.gizmoDrag = GizmoHandle::None;
     state.gizmoRing.reset();
     state.gizmoAngle = 0.0f;
+    state.gizmoPointer = Vec2{0.0f};
 }
 
 void ViewportConsumer::previewGizmo(Vec2 pointer) {
@@ -282,6 +284,7 @@ void ViewportConsumer::previewGizmo(Vec2 pointer) {
     }
     if (state.gizmoRing.has_value()) {
         state.gizmoAngle = m_gizmo->angle();
+        state.gizmoPointer = pixel;
     }
 }
 

@@ -402,8 +402,8 @@ panel is open or not: the `camera`, the `gameView` flag and the image rectangle 
 (`imagePosition`, `imageSize` in window pixels; `aspect()` is 1 until the panel has drawn) and
 whether the image is hovered with nothing on top of it (`imageHovered`), the last `click` on
 the image that the panel hasn't taken yet (see [Click picking](#click-picking)), and the gizmo
-handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab and angle in `gizmoRing` and
-`gizmoAngle`, see [Gizmos](#gizmos)). Next to them is one editor-wide state: the transform tool
+handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab, angle and latest pointer in
+`gizmoRing`, `gizmoAngle` and `gizmoPointer`, see [Gizmos](#gizmos)). Next to them is one editor-wide state: the transform tool
 (translate at first), the gizmo space (world), a snapping toggle and step per tool (`snap(tool)`
 and `setSnap(tool, enabled, step)`,
 [ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 17: translate on at
@@ -681,8 +681,11 @@ primary's world position (`World::worldMatrixOf`, so it follows a drag at once) 
 `Viewports::gizmoSpace()`. Its `tool` says which handles it has: `layout` (arrows and planes) for
 Translate, `rings` for Rotate. While a rotate drag is held in the viewport, `rotation` holds what
 the panel draws instead of the three rings (ADR-0055 rule 9): the dragged `ring`, the `sweep` arc,
-and the angle last applied in `degrees` (signed, unbounded, snapped when snapping is on). The
-consumer keeps the drag's grab and angle in `ViewportState::gizmoRing` and `gizmoAngle` for that.
+the angle last applied in `degrees` (signed, unbounded, snapped when snapping is on), and the
+`pointer` it was previewed at, in image pixels (outside the image once the pointer has left it),
+which the panel draws the angle next to: the UI doesn't see the pointer during a held viewport drag.
+The consumer keeps the drag's grab, angle and pointer in `ViewportState::gizmoRing`, `gizmoAngle`
+and `gizmoPointer` for that.
 While such a drag is held, `viewportGizmo` is the rotate gizmo at the drag's frame from the press,
 whatever the tool and the space are now, as the drag itself keeps them.
 
@@ -750,7 +753,8 @@ turn->commit();
 `viewportGizmo()` at `setDisplayScale()`: `hitGizmo` in the Translate tool, `hitGizmoRings` in the
 Rotate tool. A hit starts the `Gizmo` gesture and `GizmoDrag::begin`, or `grabGizmoRing` and
 `GizmoDrag::beginRotate`; `ViewportState::gizmoDrag` names the handle while it is held, so the
-panel highlights it, and for a rotate drag `gizmoRing` and `gizmoAngle` hold its grab and angle. A
+panel highlights it, and for a rotate drag `gizmoRing`, `gizmoAngle` and `gizmoPointer` hold its
+grab, angle and the pointer of its last preview (the press at first). A
 drag previews with the pointer's pick ray (Translate) or image pixel (Rotate). A drag that begins
 drops every viewport's waiting click, which would otherwise select inside the drag's transaction
 and be refused. The pointer's motion is stored, and `update()` previews its latest position once

@@ -32,6 +32,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -39,6 +40,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -274,6 +276,140 @@ void drawGizmo(ImDrawList& list, const ViewportGizmo& gizmo, GizmoHandle highlig
     }
 }
 
+// The rotate angle's text: how far below and right of the pointer it sits and its backdrop's padding,
+// in logical points, and the backdrop's opacity.
+constexpr float kGizmoLabelOffset = 16.0f;
+constexpr float kGizmoLabelPadding = 3.0f;
+constexpr float kGizmoLabelBackdrop = 0.75f;
+
+// The angle as the drag's text shows it (ADR-0055 rule 9): signed degrees, one decimal, "+37.5°".
+std::string gizmoAngleLabel(float degrees) {
+    // Rounded first, then a negative zero made positive, so a drag back to the start shows +0.0°.
+    const float rounded = std::round(degrees * 10.0f) / 10.0f;
+    const float shown = rounded == 0.0f ? 0.0f : rounded;
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), "%+.1f\xC2\xB0", static_cast<double>(shown));
+    return text.data();
+}
+
+// Whether a ring segment of `part` is drawn in the front pass (`front`) or the back pass.
+bool inRingPass(GizmoRingPart part, bool front) {
+    return front ? part == GizmoRingPart::Front || part == GizmoRingPart::Grabbable : part == GizmoRingPart::Back;
+}
+
+// Strokes the segments of one ring that are in the pass `front` (inRingPass) onto `list`: `ring` is
+// its points in ImGui coordinates, `parts` its segments. Each run of consecutive segments in the pass
+// is one polyline, so the joins stay smooth; a ring all in the pass is one closed polyline.
+void strokeRingPass(ImDrawList& list, const std::array<ImVec2, kGizmoRingPoints>& ring,
+                    const std::array<GizmoRingPart, kGizmoRingPoints>& parts, bool front, ImU32 color, float width) {
+    constexpr std::size_t kCount = kGizmoRingPoints;
+    const auto in = [&parts, front](std::size_t segment) { return inRingPass(parts[segment % kCount], front); };
+    // Start at a segment that begins a run, so no run wraps past the last point.
+    std::optional<std::size_t> start;
+    for (std::size_t segment = 0; segment < kCount && !start.has_value(); ++segment) {
+        if (in(segment) && !in(segment + kCount - 1)) {
+            start = segment;
+        }
+    }
+    if (!start.has_value()) {
+        if (in(0)) {
+            list.AddPolyline(ring.data(), static_cast<int>(kCount), color, width, ImDrawFlags_Closed);
+        }
+        return;
+    }
+    std::array<ImVec2, kCount + 1> run{};
+    std::size_t length = 0;
+    for (std::size_t step = 0; step <= kCount; ++step) {
+        const std::size_t segment = (*start + step) % kCount;
+        if (step < kCount && in(segment)) {
+            if (length == 0) {
+                run[length++] = ring[segment];
+            }
+            run[length++] = ring[(segment + 1) % kCount];
+            continue;
+        }
+        if (length >= 2) {
+            list.AddPolyline(run.data(), static_cast<int>(length), color, width);
+        }
+        length = 0;
+    }
+}
+
+// Draws the rotate gizmo's rings (ADR-0055 rules 4 and 9) onto `list`, as drawGizmo() draws the
+// translate gizmo: every ring, or only `only` when it names one (the ring a drag holds), in the axis
+// colours, `highlighted` in gizmoHovered and wider. Back segments are drawn first at
+// kGizmoFaintOpacity, then the front ones opaque over them; Hidden segments aren't drawn.
+void drawGizmoRings(ImDrawList& list, const GizmoRingLayout& rings, GizmoHandle only, GizmoHandle highlighted,
+                    ImVec2 origin, ImVec2 scale, float displayScale, const ThemeTokens& theme) {
+    const float points = displayScale / scale.x;
+    const std::array<ThemeColor, 3> axisColors{theme.gizmoAxisX, theme.gizmoAxisY, theme.gizmoAxisZ};
+    std::array<std::array<ImVec2, kGizmoRingPoints>, 3> ui{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        for (std::size_t point = 0; point < kGizmoRingPoints; ++point) {
+            const Vec2 pixel = rings.points[axis][point];
+            ui[axis][point] = ImVec2(origin.x + pixel.x / scale.x, origin.y + pixel.y / scale.y);
+        }
+    }
+    for (const bool front : {false, true}) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const GizmoHandle handle = gizmoAxisHandle(axis);
+            if (only != GizmoHandle::None && handle != only) {
+                continue;
+            }
+            const bool lit = handle == highlighted;
+            const ImU32 color =
+                vertexColor(lit ? theme.gizmoHovered : axisColors[axis], front ? 1.0f : kGizmoFaintOpacity);
+            const float width = (lit ? kGizmoHighlightWidth : kGizmoLineWidth) * points;
+            strokeRingPass(list, ui[axis], rings.parts[axis], front, color, width);
+        }
+    }
+}
+
+// Draws a rotate drag's swept arc (ADR-0055 rule 9) onto `list`, filled from the pivot in
+// gizmoHovered at kGizmoFaintOpacity; nothing without two points.
+void drawGizmoSweep(ImDrawList& list, const GizmoRingSweep& sweep, ImVec2 origin, ImVec2 scale,
+                    const ThemeTokens& theme) {
+    const std::size_t count = std::min(sweep.count, sweep.points.size());
+    if (count < 2) {
+        return;
+    }
+    const auto toUi = [origin, scale](Vec2 pixel) {
+        return ImVec2(origin.x + pixel.x / scale.x, origin.y + pixel.y / scale.y);
+    };
+    // The sector from the pivot: concave past half a turn.
+    std::array<ImVec2, kGizmoRingPoints + 2> sector{};
+    sector[0] = toUi(sweep.center);
+    for (std::size_t point = 0; point < count; ++point) {
+        sector[point + 1] = toUi(sweep.points[point]);
+    }
+    list.AddConcavePolyFilled(sector.data(), static_cast<int>(count + 1),
+                              vertexColor(theme.gizmoHovered, kGizmoFaintOpacity));
+}
+
+// Draws a gizmo drag's `label` (the angle) onto `list` in the theme's text colour, on a backdrop,
+// below and right of `pointer`, moved left and up as needed to keep the backdrop inside the image from
+// `imageMin` to `imageMax` (its top-left corner wins when the image is smaller than the backdrop).
+// Everything is in ImGui coordinates; `points` converts logical points to them. Returns the
+// backdrop's top-left and bottom-right corners.
+std::array<ImVec2, 2> drawGizmoLabel(ImDrawList& list, std::string_view label, ImVec2 pointer, ImVec2 imageMin,
+                                     ImVec2 imageMax, float points, const ThemeTokens& theme) {
+    const char* begin = label.data();
+    const char* end = label.data() + label.size();
+    const ImVec2 extent = ImGui::CalcTextSize(begin, end);
+    const float padding = kGizmoLabelPadding * points;
+    const float offset = kGizmoLabelOffset * points;
+    const auto place = [padding](float wanted, float low, float high, float length) {
+        return std::max(low + padding, std::min(wanted, high - padding - length));
+    };
+    const ImVec2 at(place(pointer.x + offset, imageMin.x, imageMax.x, extent.x),
+                    place(pointer.y + offset, imageMin.y, imageMax.y, extent.y));
+    const std::array<ImVec2, 2> backdrop{ImVec2(at.x - padding, at.y - padding),
+                                         ImVec2(at.x + extent.x + padding, at.y + extent.y + padding)};
+    list.AddRectFilled(backdrop[0], backdrop[1], vertexColor(theme.background, kGizmoLabelBackdrop));
+    list.AddText(at, vertexColor(theme.text, 1.0f), begin, end);
+    return backdrop;
+}
+
 // The play session drawn by viewport `index`, or null when it draws the editor world (ADR-0053
 // decision 16).
 PlaySession* playSessionOf(EditorSession& session, std::size_t index) {
@@ -372,9 +508,8 @@ struct ViewportPanel::Instance {
     // At most one per instance: a newer click replaces it.
     std::optional<Pick> pick;
     std::optional<ViewportRendered> rendered;
-    // The highlighted handle of the gizmo the last draw() drew (None: no highlight), or std::nullopt
-    // when it drew none.
-    std::optional<GizmoHandle> gizmo;
+    // The gizmo the last draw() drew, or std::nullopt when it drew none.
+    std::optional<ViewportGizmoDrawn> gizmo;
     // The play overlay the last draw() drew, or std::nullopt when it drew none.
     std::optional<ViewportPlayOverlay> overlay;
     // The toolbar the last draw() drew; std::nullopt before the first.
@@ -707,27 +842,53 @@ void ViewportPanel::draw(std::string_view instanceId) {
         instance.overlay = overlay;
     }
 
-    // The translate gizmo over the image, clipped to it (ADR-0042 rule 24): the handle being dragged,
-    // or else the one under the pointer, is highlighted, hit-tested as the viewport consumer does.
+    // The gizmo over the image, clipped to it (ADR-0042 rule 24, ADR-0055 rules 4 and 9): the handle
+    // being dragged, or else the one under the pointer, is highlighted, hit-tested as the viewport
+    // consumer does.
     if (instance.texture == 0) {
         return;
     }
-    // Only the translate gizmo is drawn so far; the rotate gizmo's rings are editor core data the
-    // panel doesn't draw yet.
     const std::optional<ViewportGizmo> gizmo = viewportGizmo(*m_session, state, displayScale);
-    if (!gizmo.has_value() || gizmo->tool != ViewportTool::Translate) {
+    if (!gizmo.has_value()) {
         return;
     }
-    GizmoHandle highlighted = state.gizmoDrag;
+    const bool rotate = gizmo->tool == ViewportTool::Rotate;
+    GizmoHandle highlighted = gizmo->rotation.has_value() ? gizmo->rotation->ring : state.gizmoDrag;
     if (highlighted == GizmoHandle::None && hovered && ImGui::IsMousePosValid()) {
         const ImVec2 mouse = ImGui::GetMousePos();
-        highlighted = hitGizmo(gizmo->layout, {(mouse.x - origin.x) * scale.x, (mouse.y - origin.y) * scale.y},
-                               kGizmoGrabTolerance * displayScale);
+        const Vec2 pixel{(mouse.x - origin.x) * scale.x, (mouse.y - origin.y) * scale.y};
+        const float tolerance = kGizmoGrabTolerance * displayScale;
+        highlighted =
+            rotate ? hitGizmoRings(gizmo->rings, pixel, tolerance) : hitGizmo(gizmo->layout, pixel, tolerance);
     }
-    instance.gizmo = highlighted;
+    ViewportGizmoDrawn& drawn = instance.gizmo.emplace();
+    drawn.tool = gizmo->tool;
+    drawn.highlighted = highlighted;
+    const ThemeTokens& theme = m_ui->theme();
     ImDrawList& list = *ImGui::GetWindowDrawList();
     list.PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
-    drawGizmo(list, *gizmo, highlighted, origin, scale, displayScale, m_ui->theme());
+    if (!rotate) {
+        drawGizmo(list, *gizmo, highlighted, origin, scale, displayScale, theme);
+    } else if (!gizmo->rotation.has_value()) {
+        drawGizmoRings(list, gizmo->rings, GizmoHandle::None, highlighted, origin, scale, displayScale, theme);
+        drawn.rings = 3;
+    } else {
+        // While dragging, only the dragged ring, over its swept arc, and the angle next to the pointer
+        // the drag last previewed at, kept inside the image once the pointer has left it (the drag goes
+        // on). ImGui doesn't see the pointer during a held viewport drag: the consumer's is used.
+        const ViewportGizmoRotation& rotation = *gizmo->rotation;
+        drawn.sweepPoints = rotation.sweep.count;
+        drawn.angleLabel = gizmoAngleLabel(rotation.degrees);
+        const ImVec2 at(origin.x + rotation.pointer.x / scale.x, origin.y + rotation.pointer.y / scale.y);
+        drawGizmoSweep(list, rotation.sweep, origin, scale, theme);
+        drawGizmoRings(list, gizmo->rings, rotation.ring, rotation.ring, origin, scale, displayScale, theme);
+        const std::array<ImVec2, 2> backdrop =
+            drawGizmoLabel(list, drawn.angleLabel, at, origin, ImVec2(origin.x + size.x, origin.y + size.y),
+                           displayScale / scale.x, theme);
+        drawn.angleMin = {(backdrop[0].x - origin.x) * scale.x, (backdrop[0].y - origin.y) * scale.y};
+        drawn.angleMax = {(backdrop[1].x - origin.x) * scale.x, (backdrop[1].y - origin.y) * scale.y};
+        drawn.rings = 1;
+    }
     list.PopClipRect();
 }
 
@@ -1007,7 +1168,7 @@ std::optional<rhi::TextureDesc> ViewportPanel::colorTarget(std::string_view inst
     return m_instances[*index]->desc;
 }
 
-std::optional<GizmoHandle> ViewportPanel::drawnGizmo(std::string_view instance) const {
+std::optional<ViewportGizmoDrawn> ViewportPanel::drawnGizmo(std::string_view instance) const {
     const std::optional<std::size_t> index = indexOf(instance);
     return index.has_value() ? m_instances[*index]->gizmo : std::nullopt;
 }
