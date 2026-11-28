@@ -10,11 +10,12 @@
 //
 // One ViewportState per viewport panel instance, "ith.viewport.1" to "ith.viewport.4" (ADR-0040
 // rules 2 and 3), whether its panel is open or not: the camera, the game-view flag and the image
-// rectangle the panel last reported. The transform tool, the gizmo space and snapping are one
-// editor-wide state next to them. Panels draw the store, the ith.viewport commands change it and
-// headless tests drive it. None of it is level content: it never dirties the level or makes an
-// undo entry. The selected viewport, the instance the last mouse press on a viewport image went to,
-// is where Play In Editor starts (ADR-0053 decision 5, amending ADR-0042 rule 3).
+// rectangle the panel last reported. The transform tool, the gizmo space and each tool's snapping
+// (ADR-0055 rule 17) are one editor-wide state next to them. Panels draw the store, the
+// ith.viewport commands change it and headless tests drive it. None of it is level content: it
+// never dirties the level or makes an undo entry. The selected viewport, the instance the last mouse
+// press on a viewport image went to, is where Play In Editor starts (ADR-0053 decision 5, amending
+// ADR-0042 rule 3).
 //
 // Cameras are remembered per level. saveLevel keeps the cameras for a level and writes the
 // viewports file (<project>/Saved/Editor/Viewports.json) when what it holds changed; restoreLevel
@@ -62,6 +63,24 @@ enum class ViewportTool : std::uint8_t {
     Scale,
 };
 
+// How many ViewportTool values there are.
+inline constexpr std::size_t kViewportToolCount = 3;
+static_assert(static_cast<std::size_t>(ViewportTool::Scale) + 1 == kViewportToolCount, "a tool was added");
+
+// The name commands use for `tool`: "translate", "rotate" or "scale" (the tool commands' results and
+// ith.viewport.set_snap's "tool" argument).
+[[nodiscard]] constexpr std::string_view toolName(ViewportTool tool) noexcept {
+    switch (tool) {
+        case ViewportTool::Translate:
+            return "translate";
+        case ViewportTool::Rotate:
+            return "rotate";
+        case ViewportTool::Scale:
+            return "scale";
+    }
+    return "translate";
+}
+
 // The viewport panel's id; its instances are "ith.viewport.1" to "ith.viewport.4".
 inline constexpr std::string_view kViewportPanel = "ith.viewport";
 
@@ -71,8 +90,26 @@ inline constexpr std::string_view kDefaultViewport = "ith.viewport.1";
 // How many viewport instances there are (ADR-0040 rule 3).
 inline constexpr std::size_t kMaxViewports = 4;
 
-// The snapping step a session starts with, in metres (ADR-0042 rule 26).
-inline constexpr float kDefaultSnapStep = 0.1f;
+// The snapping steps a session starts with, each tool's snapping on (ADR-0055 rule 17): the
+// translate step in metres, the rotate step in radians (10 degrees) and the scale step as a factor.
+inline constexpr float kDefaultTranslateSnapStep = 0.1f;
+inline constexpr float kDefaultRotateSnapStep = kPi / 18.0f;
+inline constexpr float kDefaultScaleSnapStep = 0.25f;
+
+// The smallest rotate step ith.viewport.set_snap takes, in degrees: its result reports the step to
+// three decimals, so a smaller one wouldn't read back.
+inline constexpr float kMinRotateSnapDegrees = 0.001f;
+
+// One transform tool's snapping (ADR-0055 rule 17).
+struct SnapSetting {
+    // Whether a gizmo drag of the tool snaps.
+    bool enabled = true;
+    // The step: metres for Translate, radians for Rotate, a scale factor for Scale. Finite and
+    // positive; 0 only in a default-constructed value, since the store fills in each tool's step.
+    float step = 0.0f;
+
+    friend bool operator==(const SnapSetting&, const SnapSetting&) = default;
+};
 
 // The viewports file, relative to the project directory (ADR-0042 rule 4).
 inline constexpr std::string_view kViewportsFile = "Saved/Editor/Viewports.json";
@@ -184,15 +221,17 @@ public:
 
     void setGizmoSpace(GizmoSpace space) noexcept { m_gizmoSpace = space; }
 
-    // Whether a gizmo drag snaps its translation, per axis, to snapStep(); on at first.
-    [[nodiscard]] bool snapEnabled() const noexcept { return m_snapEnabled; }
+    // `tool`'s snapping, editor-wide (ADR-0055 rule 17): a Translate drag snaps its translation per
+    // gizmo axis to the step in metres, a Rotate drag its angle to the step in radians, a Scale drag
+    // its factor to the step. Each is on at first, at kDefaultTranslateSnapStep,
+    // kDefaultRotateSnapStep and kDefaultScaleSnapStep.
+    [[nodiscard]] SnapSetting snap(ViewportTool tool) const noexcept;
 
-    // The snapping step in metres; kDefaultSnapStep at first.
-    [[nodiscard]] float snapStep() const noexcept { return m_snapStep; }
-
-    // Turns snapping on or off and sets its step. Precondition (asserted): `step` is finite and
-    // positive; otherwise nothing changes.
-    void setSnap(bool enabled, float step) noexcept;
+    // Turns `tool`'s snapping on or off and sets its step, in the units snap() gives; the other
+    // tools' snapping stays. Precondition (asserted): `step` is finite and positive, and `tool` is a
+    // ViewportTool value; otherwise nothing changes. ith.viewport.set_snap is stricter for Rotate: it
+    // takes kMinRotateSnapDegrees to 360 degrees.
+    void setSnap(ViewportTool tool, bool enabled, float step) noexcept;
 
     // Keeps the cameras of every viewport as `level`'s, then writes the viewports file when what it
     // would hold differs from what it holds. A level without kept cameras whose cameras are all the
@@ -216,8 +255,10 @@ private:
     std::size_t m_selected = 0;
     ViewportTool m_tool = ViewportTool::Translate;
     GizmoSpace m_gizmoSpace = GizmoSpace::World;
-    bool m_snapEnabled = true;
-    float m_snapStep = kDefaultSnapStep;
+    // By ViewportTool value.
+    std::array<SnapSetting, kViewportToolCount> m_snap{SnapSetting{.step = kDefaultTranslateSnapStep},
+                                                       SnapSetting{.step = kDefaultRotateSnapStep},
+                                                       SnapSetting{.step = kDefaultScaleSnapStep}};
     bool m_loaded = false;
     // The cameras kept per level, and what the file holds once read or written.
     LevelCameras m_levels;

@@ -53,8 +53,38 @@ using serialization::Value;
 // How much of the theme's selection colour a selected shape takes.
 constexpr float kSelectionTint = 0.5f;
 
-// The snapping steps the toolbar offers, in metres.
-constexpr std::array<float, 6> kSnapSteps{0.01f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
+// The snapping steps the toolbar offers per tool, in ith.viewport.set_snap's units (ADR-0055 rule 19).
+constexpr std::array<float, 6> kTranslateSnapSteps{0.01f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
+constexpr std::array<float, 7> kRotateSnapSteps{1.0f, 5.0f, 10.0f, 15.0f, 30.0f, 45.0f, 90.0f};
+constexpr std::array<float, 5> kScaleSnapSteps{0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
+
+// A snapping step as the toolbar shows it, in set_snap's units: the store keeps rotation in radians.
+float shownSnapStep(ViewportTool tool, float step) {
+    return tool == ViewportTool::Rotate ? glm::degrees(step) : step;
+}
+
+// The step with its unit: "0.1 m", "10°" or "0.25".
+std::string snapStepLabel(ViewportTool tool, float shown) {
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), "%g", static_cast<double>(shown));
+    std::string label = text.data();
+    switch (tool) {
+        case ViewportTool::Translate:
+            return label + " m";
+        case ViewportTool::Rotate:
+            return label + "\xC2\xB0";
+        case ViewportTool::Scale:
+            break;
+    }
+    return label;
+}
+
+// The last item's rectangle, in ImGui's coordinates (window pixels at a framebuffer scale of 1).
+UiRect rectOfItem() {
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    return UiRect{.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
+}
 
 // Where the grid has faded out: this far, plus this many times the camera's height, in metres.
 constexpr float kGridFadeDistance = 50.0f;
@@ -347,6 +377,8 @@ struct ViewportPanel::Instance {
     std::optional<GizmoHandle> gizmo;
     // The play overlay the last draw() drew, or std::nullopt when it drew none.
     std::optional<ViewportPlayOverlay> overlay;
+    // The toolbar the last draw() drew; std::nullopt before the first.
+    std::optional<ViewportToolbar> toolbar;
     // Drawn in this frame: draw() sets it, newFrame() releases the target when it is still unset
     // and clears it.
     bool drawn = false;
@@ -539,7 +571,7 @@ void ViewportPanel::resize(Instance& instance, std::uint32_t width, std::uint32_
     }
 }
 
-void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& state) {
+void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& state, ViewportToolbar& drawn) {
     EditorSession& session = *m_session;
     const Viewports& viewports = session.viewports();
     const ViewportTool tool = viewports.tool();
@@ -557,21 +589,27 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
-    bool snap = viewports.snapEnabled();
+    // The current tool's snapping (ADR-0055 rule 19): each command names the tool.
+    drawn.snapTool = tool;
+    const SnapSetting snapping = viewports.snap(tool);
+    bool snap = snapping.enabled;
     if (ImGui::Checkbox("Snap", &snap)) {
         Value args = Value::object();
+        args.set("tool", Value::string(std::string(toolName(tool))));
         args.set("enabled", Value::boolean(snap));
         run(session, "ith.viewport.set_snap", args);
     }
+    drawn.snapToggle = rectOfItem();
     ImGui::SameLine();
-    std::array<char, 32> label{};
-    std::snprintf(label.data(), label.size(), "%g m", static_cast<double>(viewports.snapStep()));
+    const float shown = shownSnapStep(tool, snapping.step);
+    drawn.snapLabel = snapStepLabel(tool, shown);
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("0.25 m").x + ImGui::GetFrameHeight() * 2.0f);
-    if (ImGui::BeginCombo("##snap_step", label.data())) {
-        for (const float step : kSnapSteps) {
-            std::snprintf(label.data(), label.size(), "%g m", static_cast<double>(step));
-            if (ImGui::Selectable(label.data(), step == viewports.snapStep())) {
+    if (ImGui::BeginCombo("##snap_step", drawn.snapLabel.c_str())) {
+        for (const float step : snapPresets(tool)) {
+            const bool current = std::abs(step - shown) <= step * 1e-4f;
+            if (ImGui::Selectable(snapStepLabel(tool, step).c_str(), current)) {
                 Value args = Value::object();
+                args.set("tool", Value::string(std::string(toolName(tool))));
                 args.set("step", Value::real(step));
                 run(session, "ith.viewport.set_snap", args);
             }
@@ -579,11 +617,18 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
         ImGui::EndCombo();
     }
     ImGui::SameLine();
+    // Scale is always along the selection's own axes (ADR-0055 rule 13): the toggle doesn't apply.
+    drawn.spaceEnabled = tool != ViewportTool::Scale;
+    ImGui::BeginDisabled(!drawn.spaceEnabled);
     const char* space = viewports.gizmoSpace() == GizmoSpace::World ? "World###gizmo_space" : "Local###gizmo_space";
     if (ImGui::Button(space)) {
         run(session, "ith.viewport.toggle_gizmo_space");
     }
-    ImGui::SetItemTooltip("Gizmo axes: the world's, or the selection's own");
+    ImGui::EndDisabled();
+    drawn.spaceButton = rectOfItem();
+    drawn.spaceTooltip = drawn.spaceEnabled ? "Gizmo axes: the world's, or the selection's own"
+                                            : "Scale is always along the selection's own axes";
+    ImGui::SetItemTooltip("%.*s", static_cast<int>(drawn.spaceTooltip.size()), drawn.spaceTooltip.data());
     ImGui::SameLine();
     bool gameView = state.gameView;
     if (ImGui::Checkbox("Game View", &gameView)) {
@@ -609,7 +654,7 @@ void ViewportPanel::draw(std::string_view instanceId) {
     instance.drawn = true;
     instance.gizmo.reset();
     instance.overlay.reset();
-    drawToolbar(instanceId, state);
+    drawToolbar(instanceId, state, instance.toolbar.emplace());
 
     // The image fills the rest of the window, its target sized in pixels.
     const ImVec2 size = ImGui::GetContentRegionAvail();
@@ -968,6 +1013,23 @@ std::optional<GizmoHandle> ViewportPanel::drawnGizmo(std::string_view instance) 
 std::optional<ViewportPlayOverlay> ViewportPanel::drawnPlayOverlay(std::string_view instance) const {
     const std::optional<std::size_t> index = indexOf(instance);
     return index.has_value() ? m_instances[*index]->overlay : std::nullopt;
+}
+
+std::optional<ViewportToolbar> ViewportPanel::drawnToolbar(std::string_view instance) const {
+    const std::optional<std::size_t> index = indexOf(instance);
+    return index.has_value() ? m_instances[*index]->toolbar : std::nullopt;
+}
+
+std::span<const float> snapPresets(ViewportTool tool) noexcept {
+    switch (tool) {
+        case ViewportTool::Translate:
+            return kTranslateSnapSteps;
+        case ViewportTool::Rotate:
+            return kRotateSnapSteps;
+        case ViewportTool::Scale:
+            return kScaleSnapSteps;
+    }
+    return kTranslateSnapSteps;
 }
 
 std::optional<rhi::TextureDesc> ViewportPanel::idTarget(std::string_view instance) const {

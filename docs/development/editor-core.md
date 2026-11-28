@@ -404,9 +404,12 @@ whether the image is hovered with nothing on top of it (`imageHovered`), the las
 the image that the panel hasn't taken yet (see [Click picking](#click-picking)), and the gizmo
 handle a drag in it holds (`gizmoDrag`, see [Translate gizmo](#translate-gizmo)). Next to
 them is one editor-wide state: the transform tool (translate at first), the gizmo space (world),
-snapping (on, 0.1 m) and the selected viewport, where Play In Editor starts (`selected()`, the
-last one a press on its image went to). Panels draw the store, the commands below change it and
-tests drive it directly. None of it dirties the level or makes an undo entry.
+a snapping toggle and step per tool (`snap(tool)` and `setSnap(tool, enabled, step)`,
+[ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 17: translate on at
+0.1 m, rotate on at 10°, kept in radians, and scale on at 0.25) and the selected viewport, where
+Play In Editor starts (`selected()`, the last one a press on its image went to). Panels draw the
+store, the commands below change it and tests drive it directly. None of it dirties the level or
+makes an undo entry.
 
 ```cpp
 ith::ViewportState* viewport = session.viewports().find("ith.viewport.1");
@@ -427,9 +430,9 @@ newer version, a camera with a speed step outside 1–8 or a pitch outside (−�
 cameras and one warning in the `EditorViewports` log category; the next save replaces it. A
 camera's missing field keeps its default and a field it doesn't have is ignored silently, so a
 camera written with the vertical `fovY` of before ADR-0046 keeps its position, yaw and pitch and
-gets the default `fovX`. The tool, the gizmo space, snapping, the game-view flags and the selected
-viewport are session state and are not saved. Follow-up: pruning the entries of levels that no
-longer exist.
+gets the default `fovX`. The tool, the gizmo space, each tool's snapping, the game-view flags and
+the selected viewport are session state and are not saved. Follow-up: pruning the entries of levels
+that no longer exist.
 
 The Viewport commands ([ADR-0042](../decisions/0042-editor-viewport.md) rule 29) are bound in
 `Keymap.json`. Those that take a `"viewport"` argument use `ith::kDefaultViewport`
@@ -441,10 +444,18 @@ The Viewport commands ([ADR-0042](../decisions/0042-editor-viewport.md) rule 29)
 | `ith.viewport.cycle_tool` | Space | Action | Translate → rotate → scale → translate |
 | `ith.viewport.focus_selection` | F | Action | Frames the selection in `"viewport"`; disabled with an empty selection; not undoable |
 | `ith.viewport.snap_to_floor` | End | Edit | Drops the selection (or `"ids"`) onto what is below it; one undo entry |
-| `ith.viewport.toggle_gizmo_space` | | Action | World ↔ local; returns `{"space": ...}` |
-| `ith.viewport.set_snap` | | Action | `"enabled"` and `"step"` (metres, positive), each optional; returns both |
+| `ith.viewport.toggle_gizmo_space` | Ctrl + Grave | Action | World ↔ local; Ctrl + Grave works in every tool, Scale included; returns `{"space": ...}` |
+| `ith.viewport.set_snap` | | Action | Sets one tool's snapping (below); returns `{"tool", "enabled", "step"}` |
 | `ith.viewport.game_view` | G | Action | Toggles the game-view flag of `"viewport"` |
 | `ith.viewport.immersive` | F11 | Action | Registered; disabled with the reason "not in P2" |
+
+`ith.viewport.set_snap` takes `"tool"` (`"translate"`, the default, so scripts written before
+ADR-0055 keep their meaning, `"rotate"` or `"scale"`), `"enabled"` and `"step"`, each optional; what
+is left out stays, and only that tool's snapping changes. The step is in metres (positive) for
+translate, in degrees from 0.001 (`kMinRotateSnapDegrees`) to 360 for rotate, and a positive factor
+for scale. The result gives the step in the same units, rotate's to three decimals, which is why
+smaller rotate steps are refused: they wouldn't read back. The World ↔ local toggle and its key work
+in every tool, though the Scale tool's axes are always the selection's own.
 
 World bounds are a `ShapeRenderer`'s `shapeBounds` moved by `World::worldMatrixOf`, the matrix
 `WorldTransform` holds once transforms are propagated, computed at once. **Focus** frames the union
@@ -658,10 +669,11 @@ drag->commit();     // one undo entry if it moved; cancel() or Esc puts everythi
   `Gizmo`).
 - `preview` sets each root's `LocalTransform.translation` to its translation at the press plus the
   world-space delta in its parent's space (the inverse of the parent's world 3x3), so it moves the
-  same in the world under rotated and scaled parents. The delta is snapped when the store's snapping
-  is on, at its current step. A delta equal to the last applied one applies nothing. If any root's
-  translation, at the press or moved, isn't finite, the whole frame is skipped and the last
-  position stays, so the roots never move apart.
+  same in the world under rotated and scaled parents. The delta is snapped when the store's
+  translate snapping is on, at its current step; the rotate and scale settings don't affect it. A
+  delta equal to the last applied one applies nothing. If any root's translation, at the press or
+  moved, isn't finite, the whole frame is skipped and the last position stays, so the roots never
+  move apart.
 - `commit` records the entry only when a non-zero delta was applied. Otherwise (a press and
   release without a move, nothing that can move, a drag back to the start) it cancels, so an Alt
   press leaves no copies and no "Translate" entry.
@@ -1119,16 +1131,18 @@ runner serves the headless tests and the editor's `--automation` run.
   changes, busy refusals, opening by asset id) and the query tests;
 - the viewport tests: the store's defaults and the default camera, the viewports file's round trip
   per level, writing only when changed, a missing file (silent) and unreadable ones (one warning),
-  the session keeping a level's cameras when it closes and at exit, the tool, gizmo-space, snap and
-  game-view commands, Focus (the selection's world bounds at the viewport's aspect, disabled with an
-  empty selection, not undoable) and Snap to Floor (the ground, stacked shapes, a plane, hanging
+  the session keeping a level's cameras when it closes and at exit, the tool, gizmo-space, per-tool
+  snap (units, defaults, `"tool"` and invalid arguments) and game-view commands, Focus (the
+  selection's world bounds at the viewport's aspect, disabled with an empty selection, not
+  undoable) and Snap to Floor (the ground, stacked shapes, a plane, hanging
   below every support, entities without bounds, disabled shapes, children following their roots
   under scaled, rotated, stretched and collapsed parents, one undo entry and none for a second
   End), and the WorldTransforms an opened level gets without an undo entry;
 - the keymap tests: chords, layers and conflicts, the Content context beside the Editor's, the
   engine's `Keymap.json` (every id registered, the Play In Editor ones too, K bound to Keep
   Simulation Changes in the Editor context only and in conflict with nothing; the viewport keys
-  resolve), and the consumer;
+  resolve; Ctrl + Grave bound to the gizmo space only, toggling it through the consumer), and the
+  consumer;
 - the Content Browser tests (`ContentBrowserTests.cpp`, spec requirements 1 to 15, 50 to 52, 54,
   55, 57 and 58) in a temporary project with an asset database: folders, assets, hidden files and
   the tree; every scan problem as an entry or a badge (case conflicts where the file system keeps
@@ -1194,8 +1208,9 @@ runner serves the headless tests and the editor's `--automation` run.
   and release without a move recording nothing; Esc restoring the world and recording nothing;
   Alt duplicating and dragging the copies in one entry, and Esc removing them; presses off the
   handles still clicking or orbiting, and the pivot clicking; a handle's place clicking with
-  another tool, in game view and from a consumer without the gizmo; snapping on and off; plane
-  drags; a child under a rotated, scaled parent and a selected child of a selected parent; a drag
+  another tool, in game view and from a consumer without the gizmo; snapping on and off, untouched
+  by the rotate and scale settings; plane drags; a child under a rotated, scaled parent and a
+  selected child of a selected parent; a drag
   released outside the image; the gizmo hidden during another interaction; an Alt press without a
   move leaving no copy or entry (also repeated), and an Alt drag of a primary without a
   `LocalTransform` recording nothing; redo of an Alt drag; several roots; focus loss cancelling a

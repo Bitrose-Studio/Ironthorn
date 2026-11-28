@@ -103,10 +103,12 @@
 // hit-tests a press, is drawn in gizmoHovered. The viewport consumer runs the drag itself.
 //
 // The toolbar runs commands; nothing in it changes state directly: the transform tool
-// (ith.viewport.translate_tool, rotate_tool, scale_tool), snapping and its step
-// (ith.viewport.set_snap), the gizmo space (ith.viewport.toggle_gizmo_space), game view
-// (ith.viewport.game_view with the instance), and the camera's fly speed step. A refused command is
-// logged as a warning in the "Viewport" category.
+// (ith.viewport.translate_tool, rotate_tool, scale_tool), the current tool's snapping and its step
+// from that tool's presets (ith.viewport.set_snap with the tool, snapPresets; ADR-0055 rule 19), the
+// gizmo space (ith.viewport.toggle_gizmo_space; disabled in the Scale tool, whose axes are always
+// the selection's own, ADR-0055 rule 13), game view (ith.viewport.game_view with the instance), and
+// the camera's fly speed step. A refused command is logged as a warning in the "Viewport" category.
+// drawnToolbar() reports what it drew.
 //
 // Main thread only, inside the EditorUi's lifetime. Every call that registers or unregisters a
 // target (newFrame(), draw(), the destructor) runs outside the EditorUi's graph-import phase
@@ -126,6 +128,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace ith {
@@ -153,6 +156,28 @@ struct ViewportPlayOverlay {
     std::string_view label;
     // kPlayCaptureHint below the label: possessed, the mouse not captured.
     bool captureHint = false;
+};
+
+// The snapping steps the viewport toolbar offers for `tool`, in ith.viewport.set_snap's units
+// (ADR-0055 rule 19): 0.01, 0.05, 0.1, 0.25, 0.5 and 1 m for Translate; 1, 5, 10, 15, 30, 45 and
+// 90 degrees for Rotate; 0.05, 0.1, 0.25, 0.5 and 1 for Scale. The span views static storage.
+[[nodiscard]] std::span<const float> snapPresets(ViewportTool tool) noexcept;
+
+// What draw() drew in an instance's toolbar, past the tool buttons (ADR-0055 rules 13 and 19).
+struct ViewportToolbar {
+    // The tool whose snapping the Snap toggle and the step list showed: the current tool.
+    ViewportTool snapTool = ViewportTool::Translate;
+    // The step list's label: that tool's step with its unit, "0.1 m", "10°" or "0.25".
+    std::string snapLabel;
+    // The Snap toggle's and the World/Local button's rectangles, in ImGui's coordinates.
+    UiRect snapToggle;
+    UiRect spaceButton;
+    // Whether the World/Local button was enabled: not in the Scale tool, whose axes are always the
+    // selection's own.
+    bool spaceEnabled = true;
+    // The World/Local button's tooltip: "Scale is always along the selection's own axes" while it is
+    // disabled, otherwise what the toggle does. Views a static string.
+    std::string_view spaceTooltip;
 };
 
 // The compiled stages of viewportShapesShaderSource() and viewportGridShaderSource()
@@ -234,6 +259,10 @@ public:
     // not the play viewport, or no session runs).
     [[nodiscard]] std::optional<ViewportPlayOverlay> drawnPlayOverlay(std::string_view instance) const;
 
+    // The toolbar `instance` drew in its last draw(), or std::nullopt before its first draw() or for
+    // an id that names no viewport.
+    [[nodiscard]] std::optional<ViewportToolbar> drawnToolbar(std::string_view instance) const;
+
     // How many times addRenderPasses() added scene passes, over every instance, since creation.
     [[nodiscard]] std::uint64_t renders() const noexcept { return m_renders; }
 
@@ -252,7 +281,7 @@ private:
 
     ViewportPanel(EditorSession& session, EditorUi& ui, rhi::Device& device);
 
-    void drawToolbar(std::string_view instance, const ViewportState& state);
+    void drawToolbar(std::string_view instance, const ViewportState& state, ViewportToolbar& drawn);
     void resize(Instance& instance, std::uint32_t width, std::uint32_t height);
     void release(Instance& instance);
     // Imports the instance's id target into `graph`.

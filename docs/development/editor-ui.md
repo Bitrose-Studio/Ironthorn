@@ -586,10 +586,20 @@ redraw rule. `drawnGizmo(instance)` tells tests whether a gizmo was drawn and wh
 | Control | Command |
 |---|---|
 | Translate, Rotate, Scale | `ith.viewport.translate_tool`, `rotate_tool`, `scale_tool` |
-| Snap, and the step (0.01 to 1 m) | `ith.viewport.set_snap` with `enabled` or `step` |
-| World / Local | `ith.viewport.toggle_gizmo_space` |
+| Snap, and the step, for the current tool | `ith.viewport.set_snap` with that `tool` and `enabled` or `step` |
+| World / Local | `ith.viewport.toggle_gizmo_space` (also Ctrl + Grave); disabled in the Scale tool |
 | Game View | `ith.viewport.game_view` with the instance as `viewport` |
 | Speed *n* | shows the camera's fly speed step (the wheel with RMB held changes it) |
+
+The Snap toggle and the step list show the current tool's snapping
+([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 19), with that
+tool's presets (`snapPresets(tool)`, in `set_snap`'s units): 0.01, 0.05, 0.1, 0.25, 0.5 and 1 m for
+Translate (`0.1 m`); 1, 5, 10, 15, 30, 45 and 90° for Rotate (`10°`); 0.05, 0.1, 0.25, 0.5 and 1
+for Scale (`0.25`). Switching the tool switches what they show; each tool keeps its own setting.
+The World / Local button is disabled in the Scale tool, with the tooltip "Scale is always along the
+selection's own axes" (rule 13); the space it shows still applies to Translate and Rotate.
+`drawnToolbar(instance)` tells tests which tool's snapping was shown, the step's label, whether
+the space button was enabled, and where the Snap toggle and the space button were.
 
 A refused command is logged in the category `Viewport`.
 
@@ -921,13 +931,14 @@ and 1 when it failed.
   without area, the rectangle in window pixels, a zero rectangle while hidden and the target
   released the frame after, no hover under a floating window and hover back after a drag, disabled
   and mirrored shapes, two viewports in one graph, a clamped oversize target with one warning,
-  teardown after an unrendered frame, the toolbar, Add Shape from the Outliner's context menu,
-  drawn by the next frame, and the id target and picking: its format, usage and size following the
-  colour target, a click copied in the next frame and applied exactly `kFramesInFlight` frames
-  later with the tint redrawn in that frame, Ctrl and Shift on empty space keeping the selection, a
-  newer click replacing one being read, a copied pick completing after its viewport is hidden, and
-  clicks on hidden viewports, after `invalidate()`, with RMB or as a drag dropped, and UI frames
-  without a device frame not counting toward a pick; and the translate gizmo: drawn with the
+  teardown after an unrendered frame, the toolbar (per-tool snapping and presets, the space button
+  disabled in Scale), Add Shape from the Outliner's context menu, drawn by the next frame, and the id
+  target and picking: its format, usage and size following the colour target, a click copied in the
+  next frame and applied exactly `kFramesInFlight` frames later with the tint redrawn in that frame,
+  Ctrl and Shift on empty space keeping the selection, a newer click replacing one being read, a
+  copied pick completing after its viewport is hidden, and clicks on hidden viewports, after
+  `invalidate()`, with RMB or as a drag dropped, and UI frames without a device frame not counting
+  toward a pick; and the translate gizmo: drawn with the
   translate tool and a selection and not with the rotate or scale tool, in game view or without a
   selection, the hovered arrow highlighted without a scene render, no highlight under a floating
   window, and a drag through the UI highlighted while held, re-rendering the scene, as one

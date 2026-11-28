@@ -191,9 +191,9 @@ Expected<void> GizmoDrag::preview(const Ray& ray) {
         return {};
     }
     Vec3 delta = *dragged;
-    const Viewports& viewports = m_session->viewports();
-    if (viewports.snapEnabled()) {
-        delta = snapGizmo(delta, m_grab.frame, viewports.snapStep());
+    const SnapSetting snap = m_session->viewports().snap(ViewportTool::Translate);
+    if (snap.enabled) {
+        delta = snapGizmo(delta, m_grab.frame, snap.step);
     }
     if (delta == m_delta) {
         return {};

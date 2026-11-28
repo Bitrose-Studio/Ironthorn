@@ -31,6 +31,7 @@
       "ith.viewport.scale_tool": ["Keyboard.R"],
       "ith.viewport.cycle_tool": ["Keyboard.Space"],
       "ith.viewport.snap_to_floor": ["Keyboard.End"],
+      "ith.viewport.toggle_gizmo_space": ["Ctrl+Keyboard.Grave"],
       "ith.viewport.game_view": ["Keyboard.G"],
       "ith.viewport.immersive": ["Keyboard.F11"],
       "ith.content.toggle_drawer": ["Ctrl+Keyboard.Space"],

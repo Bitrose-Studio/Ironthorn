@@ -440,9 +440,17 @@ TEST_SUITE("editor_core.viewport_gizmo") {
         CHECK(same(fixture.translationOf(1), Vec3{0.5f, 0.0f, 0.0f}));
         fixture.frame({release(target.x, target.y)});
 
+        // The rotate and scale snapping are their own (ADR-0055 rule 17): turning them off or
+        // changing their steps leaves translate's.
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "rotate", "enabled": false, "step": 1})");
+        run(fixture.session, "ith.viewport.set_snap", R"({"tool": "scale", "enabled": false, "step": 0.05})");
+        target = fixture.dragBy(GizmoHandle::X, Vec3{0.3f, 0.0f, 0.0f});
+        CHECK(same(fixture.translationOf(1), Vec3{0.75f, 0.0f, 0.0f}));
+        fixture.frame({release(target.x, target.y)});
+
         run(fixture.session, "ith.viewport.set_snap", R"({"enabled": false})");
         target = fixture.dragBy(GizmoHandle::X, Vec3{0.37f, 0.0f, 0.0f});
-        CHECK(same(fixture.translationOf(1), Vec3{0.87f, 0.0f, 0.0f}));
+        CHECK(same(fixture.translationOf(1), Vec3{1.12f, 0.0f, 0.0f}));
         fixture.frame({release(target.x, target.y)});
     }
 

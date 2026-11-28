@@ -146,14 +146,21 @@ std::string Viewports::instanceId(std::size_t index) {
     return std::string(kViewportPanel) + "." + std::to_string(number);
 }
 
-void Viewports::setSnap(bool enabled, float step) noexcept {
+SnapSetting Viewports::snap(ViewportTool tool) const noexcept {
+    const auto index = static_cast<std::size_t>(tool);
+    ITH_ASSERT_MSG(index < kViewportToolCount, "not a viewport tool");
+    return m_snap[index < kViewportToolCount ? index : 0];
+}
+
+void Viewports::setSnap(ViewportTool tool, bool enabled, float step) noexcept {
+    const auto index = static_cast<std::size_t>(tool);
+    ITH_ASSERT_MSG(index < kViewportToolCount, "not a viewport tool");
     const bool valid = std::isfinite(step) && step > 0.0f;
     ITH_ASSERT_MSG(valid, "the snapping step must be finite and positive");
-    if (!valid) {
+    if (!valid || index >= kViewportToolCount) {
         return;
     }
-    m_snapEnabled = enabled;
-    m_snapStep = step;
+    m_snap[index] = SnapSetting{.enabled = enabled, .step = step};
 }
 
 void Viewports::saveLevel(const Uuid& level) {

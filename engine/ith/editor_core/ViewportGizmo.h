@@ -83,14 +83,14 @@ public:
     ~GizmoDrag() = default;
 
     // Moves the dragged entities to where the pointer's `ray` drags the handle (dragGizmo), snapped
-    // per gizmo axis when the Viewports store's snapping is on (its step read now): each root's local
-    // translation becomes its translation at the press plus the world-space delta in its parent's
-    // space, so it moves the same in the world under rotated and scaled parents. A ray that grabs no
-    // point keeps the last position; a delta equal to the last applied one applies nothing. When any
-    // root's translation, at the press or moved, is not finite, the whole frame is skipped and the
-    // last position stays, so the roots never move apart. Does nothing without roots, and once the
-    // transaction ended (Esc: Transactions::cancelOpen). Fails with the transaction's errors; the
-    // world then stays at the last position.
+    // per gizmo axis when the Viewports store's translate snapping is on (its step read now): each
+    // root's local translation becomes its translation at the press plus the world-space delta in its
+    // parent's space, so it moves the same in the world under rotated and scaled parents. A ray that
+    // grabs no point keeps the last position; a delta equal to the last applied one applies nothing.
+    // When any root's translation, at the press or moved, is not finite, the whole frame is skipped
+    // and the last position stays, so the roots never move apart. Does nothing without roots, and
+    // once the transaction ended (Esc: Transactions::cancelOpen). Fails with the transaction's
+    // errors; the world then stays at the last position.
     Expected<void> preview(const Ray& ray);
 
     // Ends the drag: one undo entry for everything previewed. When no non-zero delta is applied (a

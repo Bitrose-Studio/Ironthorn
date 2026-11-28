@@ -9,7 +9,8 @@
 // applied kFramesInFlight frames later, a newer click replaces one being read, and hidden viewports
 // and invalidate() treat picks as documented; and the translate gizmo (ADR-0042 rules 24 to 26):
 // drawn only with the translate tool, a selection and outside game view, the hovered and the dragged
-// handle highlighted, with no scene render for itself, and a drag through the UI as one undo entry.
+// handle highlighted, with no scene render for itself, and a drag through the UI as one undo entry;
+// and the toolbar's per-tool snapping, presets and space button (ADR-0055 rules 13 and 19).
 
 #include "ith/editor_ui/ViewportPanel.h"
 
@@ -52,6 +53,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -522,6 +524,80 @@ TEST_SUITE("editor_ui.viewport") {
             rotated = fixture.session.viewports().tool() == ViewportTool::Rotate;
         }
         CHECK(rotated);
+    }
+
+    TEST_CASE("the toolbar shows the current tool's snapping and presets, and no space toggle in Scale") {
+        // ADR-0055 rule 19: each tool's presets, in set_snap's units.
+        const auto presets = [](ViewportTool tool) {
+            const std::span<const float> steps = snapPresets(tool);
+            return std::vector<float>(steps.begin(), steps.end());
+        };
+        CHECK(presets(ViewportTool::Translate) == std::vector<float>{0.01f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f});
+        CHECK(presets(ViewportTool::Rotate) == std::vector<float>{1.0f, 5.0f, 10.0f, 15.0f, 30.0f, 45.0f, 90.0f});
+        CHECK(presets(ViewportTool::Scale) == std::vector<float>{0.05f, 0.1f, 0.25f, 0.5f, 1.0f});
+
+        ViewportFixture fixture;
+        CHECK_FALSE(fixture.panel->drawnToolbar(kInstance).has_value()); // not drawn yet
+        CHECK_FALSE(fixture.panel->drawnToolbar("ith.outliner").has_value());
+        Viewports& viewports = fixture.session.viewports();
+        // A click in the middle of a control, over a frame each for the move, the press and the release.
+        const auto click = [&](const UiRect& rect) {
+            fixture.ui.events({mouseMoved(rect.centerX(), rect.centerY())});
+            fixture.frame();
+            fixture.ui.events({press(MouseButton::Left, rect.centerX(), rect.centerY())});
+            fixture.frame();
+            fixture.ui.events({release(MouseButton::Left, rect.centerX(), rect.centerY())});
+            fixture.frame();
+        };
+        const auto toolbar = [&] {
+            const std::optional<ViewportToolbar> drawn = fixture.panel->drawnToolbar(kInstance);
+            REQUIRE(drawn.has_value());
+            return *drawn;
+        };
+
+        fixture.frame();
+        CHECK(toolbar().snapTool == ViewportTool::Translate);
+        CHECK(toolbar().snapLabel == "0.1 m");
+        CHECK(toolbar().spaceEnabled);
+        CHECK(toolbar().spaceTooltip == "Gizmo axes: the world's, or the selection's own");
+        CHECK(toolbar().snapToggle.width > 0.0f);
+        CHECK(toolbar().spaceButton.x > toolbar().snapToggle.x);
+
+        // Rotate: its own step in degrees; the toggle turns rotate's snapping off and leaves translate's.
+        REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());
+        fixture.frame();
+        CHECK(toolbar().snapTool == ViewportTool::Rotate);
+        CHECK(toolbar().snapLabel == "10\xC2\xB0");
+        CHECK(toolbar().spaceEnabled);
+        click(toolbar().snapToggle);
+        CHECK_FALSE(viewports.snap(ViewportTool::Rotate).enabled);
+        CHECK(viewports.snap(ViewportTool::Translate).enabled);
+        CHECK(viewports.snap(ViewportTool::Scale).enabled);
+        viewports.setSnap(ViewportTool::Rotate, false, glm::radians(45.0f));
+        fixture.frame();
+        CHECK(toolbar().snapLabel == "45\xC2\xB0");
+
+        // Scale: a factor without a unit, and the space button disabled: a click on it changes nothing.
+        REQUIRE(fixture.session.execute("ith.viewport.scale_tool").hasValue());
+        fixture.frame();
+        CHECK(toolbar().snapTool == ViewportTool::Scale);
+        CHECK(toolbar().snapLabel == "0.25");
+        CHECK_FALSE(toolbar().spaceEnabled);
+        CHECK(toolbar().spaceTooltip == "Scale is always along the selection's own axes");
+        click(toolbar().spaceButton);
+        CHECK(viewports.gizmoSpace() == GizmoSpace::World);
+        click(toolbar().snapToggle);
+        CHECK_FALSE(viewports.snap(ViewportTool::Scale).enabled);
+        CHECK(viewports.snap(ViewportTool::Translate).enabled);
+
+        // Translate again: its setting kept, and the space button works.
+        REQUIRE(fixture.session.execute("ith.viewport.translate_tool").hasValue());
+        fixture.frame();
+        CHECK(toolbar().snapLabel == "0.1 m");
+        CHECK(toolbar().spaceEnabled);
+        click(toolbar().spaceButton);
+        CHECK(viewports.gizmoSpace() == GizmoSpace::Local);
+        CHECK_FALSE(fixture.session.document().history().canUndo());
     }
 
     TEST_CASE("the Outliner's Add Shape creates a cube in front of the viewport, which then draws it") {

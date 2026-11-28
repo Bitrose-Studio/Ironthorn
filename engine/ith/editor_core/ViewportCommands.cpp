@@ -1,5 +1,6 @@
-// The Viewport commands of editor_core (ADR-0042 rules 20 and 26 to 29): the transform tools, Focus,
-// Snap to Floor, the gizmo space, snapping, the game view and immersive mode.
+// The Viewport commands of editor_core (ADR-0042 rules 20 and 26 to 29, ADR-0055 rules 17 and 18):
+// the transform tools, Focus, Snap to Floor, the gizmo space, each tool's snapping, the game view and
+// immersive mode.
 //
 // They change the Viewports store, which is view state, so they are Actions; only Snap to Floor
 // changes the world, as an Edit command in one transaction. World bounds are a ShapeRenderer's
@@ -91,18 +92,6 @@ Expected<NamedViewport> viewportArg(EditorSession& session, std::string_view com
 }
 
 // --- Tools ---
-
-std::string_view toolName(ViewportTool tool) {
-    switch (tool) {
-        case ViewportTool::Translate:
-            return "translate";
-        case ViewportTool::Rotate:
-            return "rotate";
-        case ViewportTool::Scale:
-            return "scale";
-    }
-    return "translate";
-}
 
 Value toolResult(const EditorSession& session) {
     Value result = Value::object();
@@ -285,11 +274,31 @@ Expected<Value> toggleGizmoSpace(EditorSession& session, const Value& /*args*/) 
     return result;
 }
 
-// "enabled" (true or false) and "step" (metres, finite and positive), each optional: what is left
-// out stays.
+// The tool the "tool" argument names; Translate when it is left out (ADR-0055 rule 18).
+Expected<ViewportTool> snapToolArg(std::string_view command, const Value& args) {
+    Expected<std::optional<std::string_view>> name = optionalString(command, args, "tool");
+    if (!name) {
+        return makeUnexpected(std::move(name).error());
+    }
+    for (const ViewportTool tool : {ViewportTool::Translate, ViewportTool::Rotate, ViewportTool::Scale}) {
+        if (name->value_or("translate") == toolName(tool)) {
+            return tool;
+        }
+    }
+    return invalidArgs(command, R"("tool" must be "translate", "rotate" or "scale")");
+}
+
+// "tool" ("translate", the default, "rotate" or "scale"), "enabled" (true or false) and "step"
+// (metres, finite and positive; degrees, kMinRotateSnapDegrees to 360; a factor, finite and
+// positive), each optional: what is left out stays. The result is the tool's {"tool", "enabled",
+// "step"}, the step in the same units.
 Expected<Value> setSnap(EditorSession& session, const Value& args) {
     constexpr std::string_view kCommand = "ith.viewport.set_snap";
     Viewports& viewports = session.viewports();
+    const Expected<ViewportTool> tool = snapToolArg(kCommand, args);
+    if (!tool) {
+        return makeUnexpected(tool.error());
+    }
     const Value* enabled = args.kind() == Value::Kind::Object ? args.find("enabled") : nullptr;
     if (enabled != nullptr && enabled->kind() != Value::Kind::Bool) {
         return invalidArgs(kCommand, "\"enabled\" must be true or false");
@@ -298,17 +307,40 @@ Expected<Value> setSnap(EditorSession& session, const Value& args) {
     std::optional<float> stepValue;
     if (step != nullptr) {
         stepValue = step->kind() == Value::Kind::Number ? step->toNumber<float>() : std::nullopt;
-        if (!stepValue.has_value() || !std::isfinite(*stepValue) || *stepValue <= 0.0f) {
-            return invalidArgs(kCommand, "\"step\" must be a positive number of metres");
+        const bool positive = stepValue.has_value() && std::isfinite(*stepValue) && *stepValue > 0.0f;
+        switch (*tool) {
+            case ViewportTool::Translate:
+                if (!positive) {
+                    return invalidArgs(kCommand, "\"step\" must be a positive number of metres");
+                }
+                break;
+            case ViewportTool::Rotate:
+                if (!positive || *stepValue < kMinRotateSnapDegrees || *stepValue > 360.0f) {
+                    return invalidArgs(kCommand, "\"step\" must be a number of degrees from 0.001 to 360");
+                }
+                stepValue = glm::radians(*stepValue);
+                break;
+            case ViewportTool::Scale:
+                if (!positive) {
+                    return invalidArgs(kCommand, "\"step\" must be a positive scale factor");
+                }
+                break;
         }
     }
-    viewports.setSnap(enabled != nullptr ? enabled->asBool() : viewports.snapEnabled(),
-                      stepValue.value_or(viewports.snapStep()));
+    const SnapSetting before = viewports.snap(*tool);
+    viewports.setSnap(*tool, enabled != nullptr ? enabled->asBool() : before.enabled, stepValue.value_or(before.step));
+    const SnapSetting after = viewports.snap(*tool);
     Value result = Value::object();
-    result.set("enabled", Value::boolean(viewports.snapEnabled()));
+    result.set("tool", Value::string(std::string(toolName(*tool))));
+    result.set("enabled", Value::boolean(after.enabled));
+    if (*tool == ViewportTool::Rotate) {
+        // In degrees to three decimals, so the radians kept give back the degrees set: 10, not 10.000001.
+        const auto degrees = static_cast<double>(glm::degrees(after.step));
+        result.set("step", Value::real(std::round(degrees * 1e3) / 1e3));
+        return result;
+    }
     // The shortest number that reads back as the same float, so 0.1f is 0.1.
-    const float snapStep = viewports.snapStep();
-    Expected<Value, serialization::Error> stepText = serialization::toValue(typeOf<float>(), &snapStep);
+    Expected<Value, serialization::Error> stepText = serialization::toValue(typeOf<float>(), &after.step);
     if (!stepText) {
         return makeError(stepText.error().code, stepText.error().toString());
     }
@@ -367,7 +399,7 @@ void registerViewportCommands(CommandRegistry& registry) {
                   .execute = &toggleGizmoSpace});
     registry.add({.id = "ith.viewport.set_snap",
                   .displayName = "Snapping",
-                  .tooltip = "Turn snapping on or off and set its step",
+                  .tooltip = "Turn the snapping of a transform tool on or off and set its step",
                   .category = "Viewport",
                   .kind = CommandKind::Action,
                   .execute = &setSnap});

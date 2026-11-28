@@ -1,10 +1,11 @@
-// The viewports (ADR-0042 rules 3 to 5, 20 and 26 to 29): the Viewports store and its defaults, the
-// per-level cameras in Saved/Editor/Viewports.json (round trip, written only when changed, missing
-// and unreadable files), the session saving them when a level closes, the tool, gizmo-space, snap
-// and game-view commands, Focus (fitting the selection's world bounds, disabled with an empty
-// selection, not undoable) and Snap to Floor (the ground, stacked shapes, hanging below every
-// support, children following their roots under rotated, scaled and collapsed parents, entities
-// without bounds, disabled shapes, one undo entry), and the WorldTransforms an opened level gets.
+// The viewports (ADR-0042 rules 3 to 5, 20 and 26 to 29, ADR-0055 rules 17 and 18): the Viewports
+// store and its defaults, the per-level cameras in Saved/Editor/Viewports.json (round trip, written
+// only when changed, missing and unreadable files), the session saving them when a level closes, the
+// tool, gizmo-space, per-tool snap and game-view commands, Focus (fitting the selection's world
+// bounds, disabled with an empty selection, not undoable) and Snap to Floor (the ground, stacked
+// shapes, hanging below every support, children following their roots under rotated, scaled and
+// collapsed parents, entities without bounds, disabled shapes, one undo entry), and the
+// WorldTransforms an opened level gets.
 
 #include "ith/ecs/Hierarchy.h"
 #include "ith/ecs/TransformPropagation.h"
@@ -29,8 +30,10 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <ostream> // doctest prints std::string operands through an ostream
 #include <string>
@@ -178,8 +181,15 @@ TEST_SUITE("editor_core.viewports") {
         }
         CHECK(viewports.tool() == ith::ViewportTool::Translate);
         CHECK(viewports.gizmoSpace() == ith::GizmoSpace::World);
-        CHECK(viewports.snapEnabled());
-        CHECK(viewports.snapStep() == doctest::Approx(0.1f));
+        CHECK(ith::toolName(ith::ViewportTool::Translate) == "translate");
+        CHECK(ith::toolName(ith::ViewportTool::Rotate) == "rotate");
+        CHECK(ith::toolName(ith::ViewportTool::Scale) == "scale");
+        // ADR-0055 rule 17: each tool snaps, translate at 0.1 m, rotate at 10 degrees, scale at 0.25.
+        CHECK(viewports.snap(ith::ViewportTool::Translate) == ith::SnapSetting{.enabled = true, .step = 0.1f});
+        CHECK(viewports.snap(ith::ViewportTool::Rotate) ==
+              ith::SnapSetting{.enabled = true, .step = ith::kDefaultRotateSnapStep});
+        CHECK(ith::kDefaultRotateSnapStep == doctest::Approx(glm::radians(10.0f)));
+        CHECK(viewports.snap(ith::ViewportTool::Scale) == ith::SnapSetting{.enabled = true, .step = 0.25f});
         CHECK(ith::kViewportNearPlane == doctest::Approx(0.1f));
 
         // Rule 5: the default camera sits back, right and above, looking at the origin.
@@ -197,22 +207,41 @@ TEST_SUITE("editor_core.viewports") {
         first->imageSize = {800.0f, 0.0f};
         CHECK(first->aspect() == 1.0f);
 
-        viewports.setSnap(false, 0.5f);
-        CHECK_FALSE(viewports.snapEnabled());
-        CHECK(viewports.snapStep() == doctest::Approx(0.5f));
+        // Setting one tool's snapping leaves the others'.
+        viewports.setSnap(ith::ViewportTool::Translate, false, 0.5f);
+        CHECK(viewports.snap(ith::ViewportTool::Translate) == ith::SnapSetting{.enabled = false, .step = 0.5f});
+        CHECK(viewports.snap(ith::ViewportTool::Rotate).enabled);
+        CHECK(viewports.snap(ith::ViewportTool::Scale).step == 0.25f);
+        viewports.setSnap(ith::ViewportTool::Rotate, true, 0.5f);
+        CHECK(viewports.snap(ith::ViewportTool::Rotate).step == 0.5f);
+        CHECK(viewports.snap(ith::ViewportTool::Translate) == ith::SnapSetting{.enabled = false, .step = 0.5f});
+        viewports.setSnap(ith::ViewportTool::Scale, false, 2.0f);
+        CHECK(viewports.snap(ith::ViewportTool::Scale) == ith::SnapSetting{.enabled = false, .step = 2.0f});
+        CHECK(viewports.snap(ith::ViewportTool::Rotate) == ith::SnapSetting{.enabled = true, .step = 0.5f});
     }
 
 #ifdef ITH_ENABLE_ASSERTS
     TEST_CASE("an invalid snapping step and viewport index are asserted and change nothing") {
         ith::test::AssertCapture capture;
         Viewports viewports;
-        viewports.setSnap(false, 0.0f);
-        viewports.setSnap(false, -1.0f);
-        CHECK(capture.count() == 2);
-        CHECK(viewports.snapEnabled());
-        CHECK(viewports.snapStep() == doctest::Approx(0.1f));
+        viewports.setSnap(ith::ViewportTool::Translate, false, 0.0f);
+        viewports.setSnap(ith::ViewportTool::Rotate, false, -1.0f);
+        viewports.setSnap(ith::ViewportTool::Scale, false, std::numeric_limits<float>::infinity());
+        viewports.setSnap(ith::ViewportTool::Scale, false, std::numeric_limits<float>::quiet_NaN());
+        CHECK(capture.count() == 4);
+        CHECK(viewports.snap(ith::ViewportTool::Translate) == ith::SnapSetting{.enabled = true, .step = 0.1f});
+        CHECK(viewports.snap(ith::ViewportTool::Rotate) ==
+              ith::SnapSetting{.enabled = true, .step = ith::kDefaultRotateSnapStep});
+        CHECK(viewports.snap(ith::ViewportTool::Scale) == ith::SnapSetting{.enabled = true, .step = 0.25f});
         CHECK(Viewports::instanceId(7) == "ith.viewport.4");
-        CHECK(capture.count() == 3);
+        CHECK(capture.count() == 5);
+        // A value outside ViewportTool: asserted, nothing set, and Translate's snapping read.
+        const auto notATool = static_cast<ith::ViewportTool>(ith::kViewportToolCount);
+        viewports.setSnap(notATool, false, 1.0f);
+        CHECK(capture.count() == 6);
+        CHECK(viewports.snap(notATool) == ith::SnapSetting{.enabled = true, .step = 0.1f});
+        CHECK(capture.count() == 7);
+        CHECK(viewports.snap(ith::ViewportTool::Scale) == ith::SnapSetting{.enabled = true, .step = 0.25f});
     }
 #endif
 
@@ -426,18 +455,59 @@ TEST_SUITE("editor_core.viewports") {
         run(session, "ith.viewport.toggle_gizmo_space");
         CHECK(viewports.gizmoSpace() == ith::GizmoSpace::World);
 
+        const auto translate = [&] { return viewports.snap(ith::ViewportTool::Translate); };
+        const auto rotate = [&] { return viewports.snap(ith::ViewportTool::Rotate); };
+        const auto scale = [&] { return viewports.snap(ith::ViewportTool::Scale); };
+        // Without "tool", translate's snapping (ADR-0055 rule 18), so existing scripts keep their meaning.
         run(session, "ith.viewport.set_snap", R"({"enabled": false})");
-        CHECK_FALSE(viewports.snapEnabled());
-        CHECK(viewports.snapStep() == doctest::Approx(0.1f));
-        run(session, "ith.viewport.set_snap", R"({"step": 0.5})");
-        CHECK_FALSE(viewports.snapEnabled());
-        CHECK(viewports.snapStep() == doctest::Approx(0.5f));
-        for (const std::string_view bad : {R"({"step": 0})", R"({"step": -1})", R"({"step": "big"})",
-                                           R"({"enabled": "yes"})", R"({"step": 1e300})"}) {
+        CHECK(translate() == ith::SnapSetting{.enabled = false, .step = 0.1f});
+        ith::serialization::Value result = run(session, "ith.viewport.set_snap", R"({"step": 0.5})");
+        CHECK(translate() == ith::SnapSetting{.enabled = false, .step = 0.5f});
+        CHECK(result.find("tool")->asString() == "translate");
+        CHECK_FALSE(result.find("enabled")->asBool());
+        CHECK(result.find("step")->toNumber<double>() == 0.5);
+        CHECK(rotate() == ith::SnapSetting{.enabled = true, .step = ith::kDefaultRotateSnapStep});
+        CHECK(scale() == ith::SnapSetting{.enabled = true, .step = 0.25f});
+
+        // Rotate's step is in degrees, kept in radians, and reported in degrees.
+        result = run(session, "ith.viewport.set_snap", R"({"tool": "rotate"})");
+        CHECK(result.find("tool")->asString() == "rotate");
+        CHECK(result.find("enabled")->asBool());
+        CHECK(result.find("step")->toNumber<double>() == 10.0);
+        for (const float degrees : {1.0f, 5.0f, 15.0f, 30.0f, 45.0f, 90.0f, 360.0f, 2.5f, 0.001f, 0.125f, 359.999f}) {
+            CAPTURE(degrees);
+            result = run(session, "ith.viewport.set_snap", R"({"tool": "rotate", "step": )" + number(degrees) + "}");
+            CHECK(rotate().step == doctest::Approx(glm::radians(degrees)));
+            // Reported to three decimals: what was typed, 0.001 and not 0.0010000000474974513.
+            CHECK(result.find("step")->toNumber<double>() == std::round(static_cast<double>(degrees) * 1e3) / 1e3);
+        }
+        run(session, "ith.viewport.set_snap", R"({"tool": "rotate", "enabled": false, "step": 15})");
+        CHECK(rotate() == ith::SnapSetting{.enabled = false, .step = glm::radians(15.0f)});
+        // Scale's step is a factor.
+        result = run(session, "ith.viewport.set_snap", R"({"tool": "scale", "step": 0.1})");
+        CHECK(result.find("tool")->asString() == "scale");
+        CHECK(result.find("step")->toNumber<double>() == 0.1);
+        CHECK(scale() == ith::SnapSetting{.enabled = true, .step = 0.1f});
+        run(session, "ith.viewport.set_snap", R"({"tool": "scale", "enabled": false})");
+        CHECK(scale() == ith::SnapSetting{.enabled = false, .step = 0.1f});
+        // None changed another.
+        CHECK(translate() == ith::SnapSetting{.enabled = false, .step = 0.5f});
+        CHECK(rotate() == ith::SnapSetting{.enabled = false, .step = glm::radians(15.0f)});
+
+        for (const std::string_view bad :
+             {R"({"step": 0})", R"({"step": -1})", R"({"step": "big"})", R"({"enabled": "yes"})", R"({"step": 1e300})",
+              R"({"tool": "move"})", R"({"tool": "Rotate"})", R"({"tool": 1})", R"({"tool": "rotate", "step": 0})",
+              R"({"tool": "rotate", "step": -10})", R"({"tool": "rotate", "step": 0.0009})",
+              R"({"tool": "rotate", "step": 1e-30})", R"({"tool": "rotate", "step": 360.5})",
+              R"({"tool": "rotate", "step": 1e300})", R"({"tool": "scale", "step": 0})",
+              R"({"tool": "scale", "step": -0.25})", R"({"tool": "scale", "step": "big"})",
+              R"({"tool": "scale", "enabled": 1})", R"({"tool": "move", "step": 0.5})"}) {
             CAPTURE(bad);
             fails(session, "ith.viewport.set_snap", bad, "editor.command.invalid_args");
         }
-        CHECK(viewports.snapStep() == doctest::Approx(0.5f));
+        CHECK(translate() == ith::SnapSetting{.enabled = false, .step = 0.5f});
+        CHECK(rotate() == ith::SnapSetting{.enabled = false, .step = glm::radians(15.0f)});
+        CHECK(scale() == ith::SnapSetting{.enabled = false, .step = 0.1f});
 
         run(session, "ith.viewport.game_view");
         CHECK(viewports.find("ith.viewport.1")->gameView);

@@ -1,13 +1,15 @@
-// The keymap (ADR-0037 rule 4, ADR-0029 rules 7 and 16, ADR-0049 rule 3): chords, layers where the
-// highest listing of a command wins and [] or null unbinds, conflicts within a context, the Play In
-// Editor and Content contexts, the engine's Keymap.json, and the consumer: letters by layout,
-// repeats, Escape during an interaction, and refused commands.
+// The keymap (ADR-0037 rule 4, ADR-0029 rules 7 and 16, ADR-0049 rule 3, ADR-0055 rule 20): chords,
+// layers where the highest listing of a command wins and [] or null unbinds, conflicts within a
+// context, the Play In Editor and Content contexts, the engine's Keymap.json (Ctrl + Grave for the
+// gizmo space, bound to nothing else), and the consumer: letters by layout, repeats, Escape during an
+// interaction, and refused commands.
 
 #include "ith/editor_core/Keymap.h"
 
 #include "ith/config/Config.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Transactions.h"
+#include "ith/editor_core/Viewports.h"
 #include "ith/platform_events/Event.h"
 
 #include "EditorCoreComponents.h"
@@ -189,6 +191,49 @@ TEST_SUITE("editor_core.keymap") {
                 CHECK_MESSAGE(session.commands().find(id) != nullptr, id);
             }
         }
+    }
+
+    TEST_CASE("Ctrl + Grave toggles the gizmo space and conflicts with nothing (ADR-0055 rule 20)") {
+        EditorSession session(types());
+        const ith::Config config({{.name = "engine", .directory = "engine/config"}});
+        std::vector<ith::Error> warnings;
+        const Keymap keymap = Keymap::load(config, session.commands(), warnings);
+        CHECK(warnings.empty());
+        const Chord ctrlGrave = chord("Ctrl+Keyboard.Grave");
+        CHECK(*keymap.commandFor(ctrlGrave) == "ith.viewport.toggle_gizmo_space");
+        CHECK(keymap.chordsOf("ith.viewport.toggle_gizmo_space") == std::vector<Chord>{ctrlGrave});
+        // No other binding in any context uses the chord, and Grave alone stays free.
+        for (const ith::KeymapContext context :
+             {ith::KeymapContext::Editor, ith::KeymapContext::PlayInEditor, ith::KeymapContext::Content}) {
+            for (const auto& [bound, id] : keymap.bindings(context)) {
+                CAPTURE(id);
+                CHECK((bound != ctrlGrave ||
+                       (context == ith::KeymapContext::Editor && id == "ith.viewport.toggle_gizmo_space")));
+                if (bound.key == Key::Grave) {
+                    CHECK(bound == ctrlGrave);
+                }
+            }
+        }
+        CHECK(keymap.commandFor(chord("Keyboard.Grave")) == nullptr);
+
+        // Through the consumer, the press toggles World and Local; the layout's character doesn't matter.
+        ith::KeymapConsumer consumer(session, keymap);
+        REQUIRE(session.viewports().gizmoSpace() == ith::GizmoSpace::World);
+        CHECK(consumer.onInputEvent(keyDown(Key::Grave, U'`', KeyModifiers::Control)) == ith::InputReply::Consumed);
+        CHECK(session.viewports().gizmoSpace() == ith::GizmoSpace::Local);
+        CHECK(consumer.onInputEvent(keyDown(Key::Grave, U'^', KeyModifiers::Control)) == ith::InputReply::Consumed);
+        CHECK(session.viewports().gizmoSpace() == ith::GizmoSpace::World);
+        CHECK(consumer.onInputEvent(keyDown(Key::Grave, U'`')) == ith::InputReply::NotConsumed);
+        CHECK(session.viewports().gizmoSpace() == ith::GizmoSpace::World);
+        // In every tool, Scale included, whose own axes ignore the space.
+        for (const std::string_view tool : {"ith.viewport.rotate_tool", "ith.viewport.scale_tool"}) {
+            CAPTURE(tool);
+            run(session, tool);
+            const ith::GizmoSpace before = session.viewports().gizmoSpace();
+            CHECK(consumer.onInputEvent(keyDown(Key::Grave, U'`', KeyModifiers::Control)) == ith::InputReply::Consumed);
+            CHECK(session.viewports().gizmoSpace() != before);
+        }
+        CHECK_FALSE(session.document().history().canUndo());
     }
 
     TEST_CASE("the consumer runs commands by chord, letters by layout, and cancels an interaction on Escape") {
