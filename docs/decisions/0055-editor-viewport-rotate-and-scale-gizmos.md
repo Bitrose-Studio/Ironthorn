@@ -1,6 +1,7 @@
 # ADR-0055: Editor viewport rotate and scale gizmos (amends 0042, 0048)
 
 - **Status:** Accepted
+- **Amended by:** [ADR-0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md)
 - **Date:** 2026-11-28
 - **Related:** amends [ADR-0042](0042-editor-viewport.md) rules 3, 4, 26 and 29 and its follow-up
   list, and [ADR-0048](0048-editor-viewport-translate-gizmo-as-built.md) items 5, 6, 10 and 12;

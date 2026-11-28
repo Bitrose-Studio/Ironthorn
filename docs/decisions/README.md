@@ -59,7 +59,8 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0052](0052-editor-content-browser-file-operations-as-built.md) | Editor Content Browser file operations as built (amends 0049, 0050) | Accepted |
 | [0053](0053-play-in-editor-and-simulate.md) | Play In Editor and Simulate (amends 0013, 0014, 0016, 0017, 0029, 0037, 0042) | Accepted, amended by [0054](0054-play-in-editor-as-built.md) |
 | [0054](0054-play-in-editor-as-built.md) | Play In Editor as built (amends 0027, 0033, 0037, 0053) | Accepted |
-| [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) | Editor viewport rotate and scale gizmos (amends 0042, 0048) | Accepted |
+| [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) | Editor viewport rotate and scale gizmos (amends 0042, 0048) | Accepted, amended by [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) |
+| [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) | Editor viewport rotate and scale gizmos as built (amends 0055) | Accepted |
 
 ## Planned
 
