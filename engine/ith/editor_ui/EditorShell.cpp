@@ -1,5 +1,6 @@
 #include "ith/editor_ui/EditorShell.h"
 
+#include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/CommandRegistry.h"
 #include "ith/editor_core/EditorLayout.h"
 #include "ith/editor_core/EditorSession.h"
@@ -106,8 +107,41 @@ void drawMenu(EditorSession& session, const Keymap& keymap, EditorShellState& st
     }
 }
 
-// The main toolbar (spec 3.2), `height` tall under the menu bar: the play controls, each a button of
-// one width, so the controls that replace Play and Simulate keep their places.
+static_assert(std::tuple_size_v<decltype(PlaceMenu::items)> == kShapeChoices.size(), "PlaceMenu holds every shape");
+
+// The main toolbar's Place menu: the shapes, placed as the Outliner's Add Shape places them.
+void drawPlaceMenu(EditorSession& session, EditorShellState& state) {
+    constexpr std::string_view kCreate = "ith.entity.create";
+    const Expected<void> enabled = session.commands().canExecute(session, kCreate);
+    state.place = {.enabled = enabled.hasValue()};
+    const std::string label = iconText(icons::kPlus) + "  Place";
+    ImGui::BeginDisabled(!state.place.enabled);
+    const bool open = ImGui::BeginCombo("##place", label.c_str(), ImGuiComboFlags_WidthFitPreview);
+    if (open) {
+        for (std::size_t index = 0; index < kShapeChoices.size(); ++index) {
+            const ShapeChoice& choice = kShapeChoices[index];
+            const std::string name(choice.name);
+            if (ImGui::MenuItem(name.c_str())) {
+                runMenuCommand(session, kCreate, state, addShapeArgs(choice.shape, session.viewports()));
+            }
+            const ImVec2 min = ImGui::GetItemRectMin();
+            const ImVec2 max = ImGui::GetItemRectMax();
+            state.place.items[index] = {.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (!open) {
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        state.place.button = {.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
+        ImGui::SetItemTooltip("%s", enabled ? "Add a shape in front of Viewport 1's camera"
+                                            : enabled.error().message.c_str());
+    }
+}
+
+// The main toolbar, `height` tall under the menu bar: the Place menu, then the play controls (spec
+// 3.2), each a button of one width, so the controls that replace Play and Simulate keep their places.
 void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState& state, float height) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -128,6 +162,10 @@ void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState&
             width = std::max(width, ImGui::CalcTextSize(text.c_str()).x);
         }
         width += style.FramePadding.x * 2.0f;
+        drawPlaceMenu(session, state);
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
         // A click runs once every control is drawn: it changes the session, and so the controls.
         state.toolbar = playToolbarControls(session, keymap);
         std::string_view clicked;

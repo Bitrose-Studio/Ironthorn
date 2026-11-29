@@ -317,8 +317,15 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   in the Outliner); commands that need arguments, such as Open Level's path, report the missing
   argument in the status bar until their dialogs exist. The Edit menu ends with Keep Simulation
   Changes (see [Play In Editor](#play-in-editor));
-- the **main toolbar**, a strip under the menu bar over the whole window with the play controls
-  ([Play In Editor](#play-in-editor)); the dock space starts below it;
+- the **main toolbar**, a strip under the menu bar over the whole window with the **Place** menu
+  and, right of it, the play controls ([Play In Editor](#play-in-editor)); the dock space starts
+  below it. Place is the place-actor menu of
+  [ADR-0008](../decisions/0008-editor-familiar-to-unreal-developers.md) rule 2: Cube, Sphere, Plane
+  and Cylinder, each adding a shape as the Outliner's [Add Shape](#viewport) does (one undo entry,
+  the new entity selected), its result shown in the status bar. It is disabled, with the reason as
+  its tooltip, while `ith.entity.create` can't run: while playing, during an interaction or while a
+  level is being opened. `EditorShellState::place` tells tests whether it was enabled and where its
+  button and items were;
 - the **Window** menu: the panels (checked when open; choosing one opens or focuses it) and Load
   Layout, Save Layout As (a dialog for the name that asks before overwriting), Set as Default,
   Delete Layout and Reset Layout ([ADR-0040](../decisions/0040-editor-docking-panels-and-layouts.md));
@@ -517,7 +524,8 @@ the image reads after them:
 
 Rendering is camera-relative ([ADR-0006](../decisions/0006-math-and-coordinate-conventions.md)
 rule 7): the camera's position is subtracted from every world matrix on the CPU. Game view
-(`ith.viewport.game_view`) draws neither the grid nor the tint. Once per graph and per world drawn,
+(`ith.viewport.game_view`) draws neither the grid nor the tint; the toolbar's Show menu
+(`ith.viewport.toggle_grid`) leaves out the grid alone. Once per graph and per world drawn,
 before that world's first draw list, the panel runs `propagateTransforms` on it. That writes only
 the Transient `WorldTransform`, so the history and the dirty state stay as they were.
 
@@ -531,7 +539,8 @@ since its last render:
 - the active selection (`EditorSession::active()`), except in game view, which doesn't show it;
 - the active world's `identity`, which Play and Stop change;
 - its target's size;
-- the game-view flag (forced on in a possessed play viewport).
+- the game-view flag (forced on in a possessed play viewport);
+- whether the grid shows (the viewport's grid flag, which game view overrides).
 
 Otherwise it adds no passes and the image shows the last render. The UI around it still follows
 the [idle policy](#idle-policy).
@@ -582,6 +591,16 @@ refused. So is a pick read after Play or Stop changed the active world: each pic
 world's `identity` from its copy, because its texel names an entity of a world no longer drawn
 there (world ids and slots are reused, so the texel can't tell). A refused selection is logged in
 the category `Viewport`.
+
+**Axis triad.** In the bottom-left corner of every viewport image, three short arms show which way
+the world's +X, +Y and +Z point for the camera, with their letters, in the theme's `gizmoAxisX`,
+`gizmoAxisY` (Y is up, [ADR-0006](../decisions/0006-math-and-coordinate-conventions.md)) and
+`gizmoAxisZ`. The arms are directions only (no perspective): 24 points long across the view,
+shorter as they turn along it, and the one pointing farthest away is drawn first. The math is
+editor core's `axisTriad()` ([editor core](editor-core.md#axis-triad)). It is drawn on the window's
+draw list over the image, under the gizmo, so it takes no input and needs no scene render. Game
+view, and so the possessed play viewport, has none, and neither has an image too small to hold it.
+`drawnAxisTriad(instance)` tells tests what was drawn.
 
 **Gizmos** (ADR-0042 rules 24 to 26,
 [ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rules 4, 9, 10 and 16).
@@ -645,6 +664,7 @@ or scale cubes, the swept arc's point count, and the drag's text and where its b
 | Snap, and the step, for the current tool | `ith.viewport.set_snap` with that `tool` and `enabled` or `step` |
 | World / Local | `ith.viewport.toggle_gizmo_space` (also Ctrl + Grave); disabled in the Scale tool |
 | Game View | `ith.viewport.game_view` with the instance as `viewport` |
+| Show, a menu: Grid (checked while on) | `ith.viewport.toggle_grid` with the instance as `viewport` |
 | Speed *n* | shows the camera's fly speed step (the wheel with RMB held changes it) |
 
 The Snap toggle and the step list show the current tool's snapping
@@ -655,14 +675,16 @@ for Scale (`0.25`). Switching the tool switches what they show; each tool keeps 
 The World / Local button is disabled in the Scale tool, with the tooltip "Scale is always along the
 selection's own axes" (rule 13); the space it shows still applies to Translate and Rotate.
 `drawnToolbar(instance)` tells tests which tool's snapping was shown, the step's label, whether
-the space button was enabled, and where the Snap toggle and the space button were.
+the space button was enabled, and where the Snap toggle, the space button and the Show menu's button
+or Grid item were.
 
 A refused command is logged in the category `Viewport`.
 
 **Add Shape.** The Outliner's context menu (a right click in its rows) has **Add Shape**, with
-Cube, Sphere, Plane and Cylinder. Each runs `ith.entity.create` with the arguments of
-`addShapeArgs(shape, camera)` ([editor core](editor-core.md), `AddShape.h`, with the shapes and
-their names in `kShapeChoices`):
+Cube, Sphere, Plane and Cylinder, and the main toolbar's [Place](#the-shell) menu lists the same.
+Each runs `ith.entity.create` with the arguments of
+`addShapeArgs(shape, session.viewports())` ([editor core](editor-core.md), `AddShape.h`, with the
+shapes and their names in `kShapeChoices`):
 
 - the shape's name as the label;
 - a `ShapeRenderer` of the default colour;
@@ -798,7 +820,8 @@ The UI of [ADR-0053](../decisions/0053-play-in-editor-and-simulate.md) and the
 [editor core's](editor-core.md#play-in-editor). Every control runs a command, so the toolbar, the
 keymap and automation share one path.
 
-- **The main toolbar** (`EditorShell.h`, `playToolbarControls`): without a session Play and
+- **The main toolbar** (`EditorShell.h`, `playToolbarControls`), right of the Place menu (disabled
+  while playing): without a session Play and
   Simulate; with one Stop, Pause or Resume, Step and Eject or Possess, left to right. Every button
   has one width, so Stop lands where Play was. Play is the primary button while it can run
   (`PlayToolbarControl::primary`). Each runs its command without arguments as a user's
@@ -983,7 +1006,9 @@ and 1 when it failed.
   upload buffer growth, scissor clamping, recorded commands, user textures and their shared
   scene/UI graph imports, stale-id handling, released GPU objects); the theme, its text contrast
   and the fonts; Details' axis bars (one per field, in axis order, each starting its field) and its
-  Add Component label; the shell's menus, chords, status and which button is primary; the icons
+  Add Component label; the shell's menus, chords, status and which button is primary; the Place
+  menu adding each shape in front of the camera as one undo entry, and disabled while playing; the
+  icons
   against `codepoints.json`; the shader source; the
   idle policy; the Viewport panel (`ViewportPanelTests.cpp`: registration and the default layout's
   central stack, the colour target and its user texture following the image's size at framebuffer
@@ -992,7 +1017,10 @@ and 1 when it failed.
   released the frame after, no hover under a floating window and hover back after a drag, disabled
   and mirrored shapes, two viewports in one graph, a clamped oversize target with one warning,
   teardown after an unrendered frame, the toolbar (per-tool snapping and presets, the space button
-  disabled in Scale), Add Shape from the Outliner's context menu, drawn by the next frame, and the id
+  disabled in Scale), the axis triad in the bottom-left corner following the camera, gone in game
+  view and in an image too small for it, the Show menu's Grid leaving out the grid pass of its
+  viewport alone with one redraw (none in game view), Add Shape from the Outliner's context menu,
+  drawn by the next frame, and the id
   target and picking: its format, usage and size following the colour target, a click copied in the
   next frame and applied exactly `kFramesInFlight` frames later with the tint redrawn in that frame,
   Ctrl and Shift on empty space keeping the selection, a newer click replacing one being read, a
@@ -1028,7 +1056,7 @@ and 1 when it failed.
   drawing the toolbar, the chip and the play viewport, and stops it at exit.
   Never on a desktop. Not in Release, where the editor isn't built.
 - `editor_ui_gpu` (label `gpu`, built with the shader compiler): a golden screenshot of the
-  shell in the Default layout (menu bar; the main toolbar with Play and Simulate; the Outliner
+  shell in the Default layout (menu bar; the main toolbar with Place, Play and Simulate; the Outliner
   above Details on the right and the Output Log
   under the empty central area, all of an untitled level; the status bar with its Content Drawer
   button), 1280 x 720 at display scale 1, with a fixed time step and no caret blink, on WARP
@@ -1064,11 +1092,12 @@ and 1 when it failed.
 
 ## Not here yet
 
-- Asset pickers in Details; the toolbar's place-actor menu and build controls.
+- Asset pickers in Details; the toolbar's build controls.
 - The capture hint names Shift + F1 whatever the keymap binds.
 - In the viewport: the rotate gizmo's camera-facing ring and trackball, translate's
   centre handle, the selection
-  outline, and marquee selection; the active viewport for Add Shape is always `ith.viewport.1`.
+  outline, and marquee selection; the active viewport for Add Shape and Place is always
+  `ith.viewport.1`.
 - A shader cache for the UI and viewport shaders (with the shader cache of ADR-0011 rule 8).
 - Save and folder dialogs, and a Quit command with the Save / Don't Save / Cancel dialog.
 - Right-to-left and complex scripts, which ImGui can't shape (P4 brings shaped text).

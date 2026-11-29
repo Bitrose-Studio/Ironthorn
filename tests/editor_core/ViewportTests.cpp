@@ -172,6 +172,7 @@ TEST_SUITE("editor_core.viewports") {
             REQUIRE(state != nullptr);
             CHECK(state->camera == EditorCamera{});
             CHECK_FALSE(state->gameView);
+            CHECK(state->grid);
             CHECK(state->aspect() == 1.0f);
         }
         for (const std::string_view other : {"ith.viewport", "ith.viewport.0", "ith.viewport.5", "ith.viewport.12",
@@ -270,11 +271,13 @@ TEST_SUITE("editor_core.viewports") {
 
         Viewports reread(file);
         reread.find("ith.viewport.2")->gameView = true;
+        reread.find("ith.viewport.2")->grid = false;
         reread.restoreLevel(levelA);
         CHECK(reread.find("ith.viewport.1")->camera == movedCamera(1.0f));
         CHECK(reread.find("ith.viewport.2")->camera == EditorCamera{});
         CHECK(reread.find("ith.viewport.3")->camera == movedCamera(3.0f));
         CHECK(reread.find("ith.viewport.2")->gameView); // session state, not saved
+        CHECK_FALSE(reread.find("ith.viewport.2")->grid);
         reread.restoreLevel(levelB);
         CHECK(reread.find("ith.viewport.1")->camera == movedCamera(7.0f));
         reread.restoreLevel(ith::Uuid(1, 3));
@@ -515,6 +518,20 @@ TEST_SUITE("editor_core.viewports") {
         run(session, "ith.viewport.game_view", R"({"viewport": "ith.viewport.3"})");
         CHECK(viewports.find("ith.viewport.3")->gameView);
         fails(session, "ith.viewport.game_view", R"({"viewport": "ith.outliner"})", "editor.command.invalid_args");
+
+        // The grid, per viewport, apart from game view.
+        ith::serialization::Value grid = run(session, "ith.viewport.toggle_grid");
+        CHECK(grid.find("viewport")->asString() == "ith.viewport.1");
+        CHECK_FALSE(grid.find("grid")->asBool());
+        CHECK_FALSE(viewports.find("ith.viewport.1")->grid);
+        CHECK(viewports.find("ith.viewport.3")->grid);
+        run(session, "ith.viewport.toggle_grid", R"({"viewport": "ith.viewport.3"})");
+        CHECK_FALSE(viewports.find("ith.viewport.3")->grid);
+        grid = run(session, "ith.viewport.toggle_grid");
+        CHECK(grid.find("grid")->asBool());
+        CHECK(viewports.find("ith.viewport.1")->grid);
+        CHECK(viewports.find("ith.viewport.1")->gameView);
+        fails(session, "ith.viewport.toggle_grid", R"({"viewport": "ith.viewport.5"})", "editor.command.invalid_args");
 
         const auto immersive = session.execute("ith.viewport.immersive");
         REQUIRE_FALSE(immersive.hasValue());

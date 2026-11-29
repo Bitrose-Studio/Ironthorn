@@ -1,7 +1,10 @@
-// The editor shell (menus from the command registry with keymap chords, dock space, status bar),
-// the icons checked against the pinned Lucide font, the UI shader source and the idle policy.
+// The editor shell (menus from the command registry with keymap chords, the toolbar's Place menu,
+// dock space, status bar), the icons checked against the pinned Lucide font, the UI shader source and the idle policy.
 
 #include "ith/config/Config.h"
+#include "ith/ecs/Hierarchy.h"
+#include "ith/ecs/World.h"
+#include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Keymap.h"
 #include "ith/editor_ui/DockLayout.h"
@@ -11,6 +14,7 @@
 #include "ith/editor_ui/IdlePolicy.h"
 #include "ith/file_system/FileSystem.h"
 #include "ith/reflection/TypeRegistry.h"
+#include "ith/shapes/ShapeRenderer.h"
 
 #include "EditorUiTestSupport.h"
 
@@ -23,6 +27,7 @@
 
 ITH_DECLARE_REFLECTION_MODULE(ecs)
 ITH_DECLARE_REFLECTION_MODULE(editor_core)
+ITH_DECLARE_REFLECTION_MODULE(shapes)
 
 using namespace ith;
 using namespace ith::test::ui;
@@ -34,6 +39,7 @@ const TypeRegistry& types() {
         TypeRegistry result;
         generated::registerReflection_ecs(result);
         generated::registerReflection_editor_core(result);
+        generated::registerReflection_shapes(result);
         return result;
     }();
     return kTypes;
@@ -120,6 +126,98 @@ TEST_SUITE("editor_ui.shell") {
         fixture.frame([&] { drawEditorShell(session, keymap, state, dock); });
         fixture.frame([&] { drawEditorShell(session, keymap, state, dock); });
         CHECK(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+    }
+}
+
+TEST_SUITE("editor_ui.place") {
+    TEST_CASE("the toolbar's Place menu adds each shape in front of the viewport as one undo entry") {
+        UiFixture fixture;
+        EditorSession session(types());
+        const Keymap keymap = engineKeymap(session);
+        EditorShellState state;
+        DockLayout dock(session);
+        const auto frame = [&] { fixture.frame([&] { drawEditorShell(session, keymap, state, dock); }); };
+        const auto click = [&](UiRect rect) {
+            const float x = rect.centerX();
+            const float y = rect.centerY();
+            fixture.events({{.type = EventType::MouseMoved, .x = x, .y = y}});
+            frame();
+            fixture.events(
+                {{.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left, .clicks = 1, .x = x, .y = y}});
+            frame();
+            fixture.events({{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left, .x = x, .y = y}});
+            frame();
+            frame();
+        };
+        for (int i = 0; i < 3; ++i) {
+            frame();
+        }
+        EditorCamera& camera = session.viewports().find(kDefaultViewport)->camera;
+        camera.yaw = 0.0f;
+        camera.pitch = 0.0f;
+        camera.position = Vec3{3.0f, 1.0f, 5.0f};
+        CHECK(state.place.enabled);
+        REQUIRE(state.place.button.width > 0.0f);
+        // Left of the play controls.
+        REQUIRE_FALSE(state.toolbar.empty());
+        CHECK(state.place.button.x + state.place.button.width < state.toolbar.front().rect.x);
+
+        for (std::size_t index = 0; index < kShapeChoices.size(); ++index) {
+            CAPTURE(index);
+            click(state.place.button);
+            REQUIRE(state.place.items[index].width > 0.0f);
+            CHECK_FALSE(session.document().history().canUndo()); // opening the menu changes nothing
+            click(state.place.items[index]);
+            CHECK(state.place.items[index].width == 0.0f); // the menu closed
+            CHECK(state.lastCommand == "ith.entity.create");
+            CHECK(state.status == "Create Entity");
+            REQUIRE(session.document().selection().primary().has_value());
+            World& world = session.document().mutableWorld();
+            const Entity entity = world.findByStableId(*session.document().selection().primary());
+            REQUIRE_FALSE(entity.isNull());
+            const auto* renderer = world.get<const ShapeRenderer>(entity);
+            REQUIRE(renderer != nullptr);
+            CHECK(renderer->shape == kShapeChoices[index].shape);
+            const Vec3 position = world.get<const LocalTransform>(entity)->value.translation;
+            CHECK(position.x == doctest::Approx(3.0f));
+            CHECK(position.z == doctest::Approx(5.0f - kAddShapeDistance));
+            // One undo entry takes it away.
+            REQUIRE(session.execute("ith.edit.undo").hasValue());
+            CHECK_FALSE(world.isAlive(entity));
+            CHECK_FALSE(session.document().history().canUndo());
+            frame();
+        }
+    }
+
+    TEST_CASE("the Place menu is disabled while playing") {
+        UiFixture fixture;
+        EditorSession session(types());
+        const Keymap keymap = engineKeymap(session);
+        EditorShellState state;
+        DockLayout dock(session);
+        const auto frame = [&] { fixture.frame([&] { drawEditorShell(session, keymap, state, dock); }); };
+        for (int i = 0; i < 3; ++i) {
+            frame();
+        }
+        const UiRect button = state.place.button;
+        REQUIRE(session.execute("ith.play.simulate").hasValue());
+        frame();
+        CHECK_FALSE(state.place.enabled);
+        const float x = button.centerX();
+        const float y = button.centerY();
+        fixture.events({{.type = EventType::MouseMoved, .x = x, .y = y}});
+        frame();
+        fixture.events(
+            {{.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left, .clicks = 1, .x = x, .y = y}});
+        frame();
+        fixture.events({{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left, .x = x, .y = y}});
+        frame();
+        frame();
+        CHECK_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+        CHECK(state.place.items[0].width == 0.0f);
+        session.stopPlay();
+        frame();
+        CHECK(state.place.enabled);
     }
 }
 

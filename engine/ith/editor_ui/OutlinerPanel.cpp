@@ -2,7 +2,6 @@
 
 #include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/CommandRegistry.h"
-#include "ith/editor_core/EditorCamera.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/PanelRegistry.h"
 #include "ith/editor_core/PlaySession.h"
@@ -177,10 +176,8 @@ void OutlinerPanel::drawContextMenu() {
             const std::string name(choice.name);
             if (ImGui::MenuItem(name.c_str())) {
                 // In front of the default viewport's camera; the new entity becomes the selection.
-                const ViewportState* viewport = m_session->viewports().find(kDefaultViewport);
-                const EditorCamera camera = viewport != nullptr ? viewport->camera : EditorCamera{};
                 if (Expected<serialization::Value> created =
-                        m_session->execute("ith.entity.create", addShapeArgs(choice.shape, camera));
+                        m_session->execute("ith.entity.create", addShapeArgs(choice.shape, m_session->viewports()));
                     !created) {
                     ITH_LOG_WARNING(Outliner, "{}", created.error().message);
                 }

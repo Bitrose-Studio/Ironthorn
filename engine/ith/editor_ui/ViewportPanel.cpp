@@ -6,6 +6,7 @@
 #include "ith/ecs/TransformPropagation.h"
 #include "ith/ecs/World.h"
 #include "ith/editor_core/AddShape.h"
+#include "ith/editor_core/AxisTriad.h"
 #include "ith/editor_core/EditorCamera.h"
 #include "ith/editor_core/EditorChanges.h"
 #include "ith/editor_core/EditorDocument.h"
@@ -194,9 +195,18 @@ struct ViewportRendered {
     // selection comes from and the play viewport's world, even when every counter happens to match.
     std::uint64_t identity = 0;
     bool gameView = false;
+    // Whether the grid pass ran: the viewport's flag, never in game view.
+    bool grid = false;
 
     friend bool operator==(const ViewportRendered&, const ViewportRendered&) = default;
 };
+
+// The axis triad, in logical points: an arm's length and line width, how far beyond the arm's end
+// its letter's centre sits, and the gap between the triad and the image's bottom-left corner.
+constexpr float kTriadArmLength = 24.0f;
+constexpr float kTriadLineWidth = 2.0f;
+constexpr float kTriadLetterGap = 8.0f;
+constexpr float kTriadMargin = 6.0f;
 
 // The play overlay (spec 3.13): the border's width and the labels' padding in logical points, and
 // how opaque the backdrop behind a label is.
@@ -523,6 +533,39 @@ void drawPlayOverlay(ImDrawList& list, const ViewportPlayOverlay& overlay, ImVec
     list.PopClipRect();
 }
 
+// The axis triad in the bottom-left corner of the image at `origin`, `size` in ImGui coordinates;
+// `points` converts logical points to them. std::nullopt, and nothing drawn, when the image is too
+// small to hold it. The result is in image pixels (`scale` per ImGui coordinate).
+std::optional<ViewportAxisTriad> drawAxisTriad(ImDrawList& list, const EditorCamera& camera, ImVec2 origin, ImVec2 size,
+                                               ImVec2 scale, float points, const ThemeTokens& theme) {
+    const float length = kTriadArmLength * points;
+    const float gap = kTriadLetterGap * points;
+    // How far the letters reach from the triad's centre.
+    const float radius = length + gap + ImGui::GetFontSize() * 0.5f;
+    const float reach = kTriadMargin * points + radius;
+    if (size.x < 2.0f * reach || size.y < 2.0f * reach) {
+        return std::nullopt;
+    }
+    const ImVec2 centre(origin.x + reach, origin.y + size.y - reach);
+    const std::array<ThemeColor, 3> colors{theme.gizmoAxisX, theme.gizmoAxisY, theme.gizmoAxisZ};
+    constexpr std::array<const char*, 3> kLetters{"X", "Y", "Z"};
+    const ViewportAxisTriad drawn{.arms = axisTriad(camera),
+                                  .centre = {(centre.x - origin.x) * scale.x, (centre.y - origin.y) * scale.y},
+                                  .armLength = length * scale.x};
+    // Far arms first, so near ones cover them, their letters included.
+    for (const AxisTriadArm& arm : drawn.arms) {
+        const ImU32 color = vertexColor(colors[arm.axis], 1.0f);
+        const ImVec2 end(centre.x + arm.direction.x * length, centre.y + arm.direction.y * length);
+        list.AddLine(centre, end, color, kTriadLineWidth * points);
+        // The letter beyond the arm's end; on the centre for an arm along the view.
+        const ImVec2 extent = ImGui::CalcTextSize(kLetters[arm.axis]);
+        list.AddText(
+            ImVec2(end.x + arm.direction.x * gap - extent.x * 0.5f, end.y + arm.direction.y * gap - extent.y * 0.5f),
+            color, kLetters[arm.axis]);
+    }
+    return drawn;
+}
+
 // `drawn` is the drawn world's counters, `active` the active world, which the tint's selection is of.
 ViewportRendered renderedKey(const ViewportState& state, bool gameView, const EditorChanges& drawn,
                              const ActiveWorld& active) {
@@ -533,7 +576,8 @@ ViewportRendered renderedKey(const ViewportState& state, bool gameView, const Ed
             .document = drawn.structure() + drawn.values() + drawn.document(),
             .selection = gameView ? 0 : active.changes.selection(),
             .identity = active.identity,
-            .gameView = gameView};
+            .gameView = gameView,
+            .grid = !gameView && state.grid};
 }
 
 } // namespace
@@ -566,6 +610,8 @@ struct ViewportPanel::Instance {
     std::optional<ViewportGizmoDrawn> gizmo;
     // The play overlay the last draw() drew, or std::nullopt when it drew none.
     std::optional<ViewportPlayOverlay> overlay;
+    // The axis triad the last draw() drew, or std::nullopt when it drew none.
+    std::optional<ViewportAxisTriad> triad;
     // The toolbar the last draw() drew; std::nullopt before the first.
     std::optional<ViewportToolbar> toolbar;
     // Drawn in this frame: draw() sets it, newFrame() releases the target when it is still unset
@@ -828,6 +874,19 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
         run(session, "ith.viewport.game_view", args);
     }
     ImGui::SameLine();
+    // What the viewport shows besides the level.
+    if (ImGui::BeginCombo("##show", "Show", ImGuiComboFlags_WidthFitPreview)) {
+        if (ImGui::MenuItem("Grid", nullptr, state.grid)) {
+            Value args = Value::object();
+            args.set("viewport", Value::string(std::string(instance)));
+            run(session, "ith.viewport.toggle_grid", args);
+        }
+        drawn.gridItem = rectOfItem();
+        ImGui::EndCombo();
+    } else {
+        drawn.showButton = rectOfItem();
+    }
+    ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
     ImGui::Text("Speed %d", state.camera.speedStep);
@@ -845,6 +904,7 @@ void ViewportPanel::draw(std::string_view instanceId) {
     instance.drawn = true;
     instance.gizmo.reset();
     instance.overlay.reset();
+    instance.triad.reset();
     drawToolbar(instanceId, state, instance.toolbar.emplace());
 
     // The image fills the rest of the window, its target sized in pixels.
@@ -903,6 +963,11 @@ void ViewportPanel::draw(std::string_view instanceId) {
     // viewport consumer does.
     if (instance.texture == 0) {
         return;
+    }
+    // The axis triad over the image, under the gizmo; game view shows only what the game would.
+    if (!drawnScene(*m_session, *index, state).gameView) {
+        instance.triad = drawAxisTriad(*ImGui::GetWindowDrawList(), state.camera, origin, size, scale,
+                                       displayScale / scale.x, m_ui->theme());
     }
     const std::optional<ViewportGizmo> gizmo = viewportGizmo(*m_session, state, displayScale);
     if (!gizmo.has_value()) {
@@ -1206,8 +1271,8 @@ rg::Texture ViewportPanel::addScenePasses(rg::RenderGraph& graph, Instance& inst
             }
         });
 
-    // Game view draws what a game would see: no grid.
-    if (scene.gameView) {
+    // Game view draws what a game would see: no grid. The Show menu hides it too.
+    if (scene.gameView || !state.grid) {
         return ids;
     }
     // The projection's angles (ADR-0046): fovX across the image, the derived vertical angle up it.
@@ -1253,6 +1318,11 @@ std::optional<rhi::TextureDesc> ViewportPanel::colorTarget(std::string_view inst
 std::optional<ViewportGizmoDrawn> ViewportPanel::drawnGizmo(std::string_view instance) const {
     const std::optional<std::size_t> index = indexOf(instance);
     return index.has_value() ? m_instances[*index]->gizmo : std::nullopt;
+}
+
+std::optional<ViewportAxisTriad> ViewportPanel::drawnAxisTriad(std::string_view instance) const {
+    const std::optional<std::size_t> index = indexOf(instance);
+    return index.has_value() ? m_instances[*index]->triad : std::nullopt;
 }
 
 std::optional<ViewportPlayOverlay> ViewportPanel::drawnPlayOverlay(std::string_view instance) const {

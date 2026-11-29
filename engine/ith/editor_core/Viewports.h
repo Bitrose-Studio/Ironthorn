@@ -9,8 +9,8 @@
 //   const bool rotating = session.viewports().tool() == ith::ViewportTool::Rotate;
 //
 // One ViewportState per viewport panel instance, "ith.viewport.1" to "ith.viewport.4" (ADR-0040
-// rules 2 and 3), whether its panel is open or not: the camera, the game-view flag and the image
-// rectangle the panel last reported. The transform tool, the gizmo space and each tool's snapping
+// rules 2 and 3), whether its panel is open or not: the camera, the game-view and grid flags and the
+// image rectangle the panel last reported. The transform tool, the gizmo space and each tool's snapping
 // (ADR-0055 rule 17) are one editor-wide state next to them. Panels draw the store, the
 // ith.viewport commands change it and headless tests drive it. None of it is level content: it
 // never dirties the level or makes an undo entry. The selected viewport, the instance the last mouse
@@ -24,8 +24,8 @@
 // first time either is called. A missing file (a fresh project) means default cameras, silently; an
 // unreadable one means default cameras and one warning in the "EditorViewports" log category. A
 // failed write is logged once until a write succeeds.
-// The tool, the gizmo space, snapping, the game-view flags and the selected viewport are session
-// state and are not saved. While a play session runs, the play viewport's camera is the play camera;
+// The tool, the gizmo space, snapping, the game-view and grid flags and the selected viewport are
+// session state and are not saved. While a play session runs, the play viewport's camera is the play camera;
 // EditorSession saves it at the start, restores it at Stop and saves the restored one, so the file
 // never holds a pose from a session.
 //
@@ -143,6 +143,9 @@ struct ViewportState {
     EditorCamera camera;
     // Draws what a game would see: no grid, gizmo or selection tint (ADR-0042 rule 20).
     bool gameView = false;
+    // Whether the grid is drawn (ith.viewport.toggle_grid, the toolbar's Show menu); game view hides
+    // it whatever this says.
+    bool grid = true;
     // The panel's image rectangle in window pixels (the units of mouse events), as the panel last
     // reported it (ADR-0042 rule 8). Panels set a zero size in frames they don't draw the image, so a
     // hidden or closed viewport takes no input; zero size until the panel has drawn.
@@ -256,7 +259,7 @@ public:
     void saveLevel(const Uuid& level);
 
     // Gives every viewport the camera kept for `level`, or the default camera when there is none.
-    // The game-view flags and image rectangles stay.
+    // The game-view and grid flags and the image rectangles stay.
     void restoreLevel(const Uuid& level);
 
 private:

@@ -448,9 +448,13 @@ TEST_SUITE("editor_ui.play") {
         overlay = rig.panel->drawnPlayOverlay("ith.viewport.1");
         REQUIRE(overlay.has_value());
         CHECK_FALSE(overlay->captureHint);
+        // Possessed, the play viewport is game view: no axis triad. The other viewport keeps its own.
+        CHECK_FALSE(rig.panel->drawnAxisTriad("ith.viewport.1").has_value());
+        CHECK(rig.panel->drawnAxisTriad("ith.viewport.2").has_value());
 
         run(rig.session, "ith.play.possess_or_eject");
         rig.frame();
+        CHECK(rig.panel->drawnAxisTriad("ith.viewport.1").has_value()); // ejected
         overlay = rig.panel->drawnPlayOverlay("ith.viewport.1");
         REQUIRE(overlay.has_value());
         CHECK(overlay->label == "Simulating");

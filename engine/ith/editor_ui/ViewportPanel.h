@@ -43,7 +43,8 @@
 // reversed (greater-equal, ADR-0006 rule 6), and rendering is camera-relative: the camera's position
 // is subtracted on the CPU before the matrices are built (rule 7). Nothing is culled, so a shape
 // with a negative scale (mirrored) draws too, and a Plane shows from both sides. Game view
-// (ViewportState::gameView) draws neither the grid nor the tint. Transforms are propagated
+// (ViewportState::gameView) draws neither the grid nor the tint; with ViewportState::grid off the
+// grid alone is left out. Transforms are propagated
 // (propagateTransforms) once per graph for each world drawn, before its first draw list; that writes
 // only the Transient WorldTransform, so the document, its history and its dirty state are untouched.
 //
@@ -59,7 +60,8 @@
 // The scene re-renders only on change (ADR-0042 rule 16): when the camera's position, yaw, pitch or
 // field of view, the drawn world's entities, values or open level (its EditorChanges), the active
 // world's selection (except in game view, which doesn't show it) or identity (Play and Stop), the
-// target's size or the game-view flag differ from what the instance last rendered. Otherwise
+// target's size, the game-view flag or whether the grid shows differ from what the instance last
+// rendered. Otherwise
 // addRenderPasses() adds nothing for it and the image shows the last render. A ticking session moves
 // the game world's values every tick, so the play viewport renders every frame while it runs; Keep
 // Simulation Changes moves the editor world's, so the other viewports render it at once.
@@ -90,6 +92,12 @@
 // Play or Stop changed the active world (its identity is kept with the pick): its texel names an
 // entity of a world no longer drawn there. A refused selection is logged as a
 // warning in the "Viewport" category.
+//
+// The axis triad: over every image outside game view (so not in the possessed play viewport), in the
+// bottom-left corner, on the window's draw list under the gizmo, the world's +X, +Y and +Z as the
+// camera sees them (axisTriad(), AxisTriad.h), in the theme's gizmoAxisX, gizmoAxisY and gizmoAxisZ
+// with their letters, the farthest drawn first. It takes no input and needs no scene render; an
+// image too small to hold it has none. drawnAxisTriad() reports what was drawn.
 //
 // The translate gizmo (ADR-0042 rules 24 to 26): when the instance shows one (viewportGizmo(),
 // ViewportGizmo.h: the Translate tool, a selection, not game view), draw() draws it over the image,
@@ -124,15 +132,17 @@
 // (ith.viewport.translate_tool, rotate_tool, scale_tool), the current tool's snapping and its step
 // from that tool's presets (ith.viewport.set_snap with the tool, snapPresets; ADR-0055 rule 19), the
 // gizmo space (ith.viewport.toggle_gizmo_space; disabled in the Scale tool, whose axes are always
-// the selection's own, ADR-0055 rule 13), game view (ith.viewport.game_view with the instance), and
-// the camera's fly speed step. A refused command is logged as a warning in the "Viewport" category.
-// drawnToolbar() reports what it drew.
+// the selection's own, ADR-0055 rule 13), game view (ith.viewport.game_view with the instance), the
+// Show menu's Grid (ith.viewport.toggle_grid with the instance), and the camera's fly speed step. A
+// refused command is logged as a warning in the "Viewport" category. drawnToolbar() reports what it
+// drew.
 //
 // Main thread only, inside the EditorUi's lifetime. Every call that registers or unregisters a
 // target (newFrame(), draw(), the destructor) runs outside the EditorUi's graph-import phase
 // (between EditorUi::endFrame() and EditorUi::addRenderPasses()); EditorUi::abandonFrame() closes
 // that phase when a frame isn't rendered.
 
+#include "ith/editor_core/AxisTriad.h"
 #include "ith/editor_core/Viewports.h"
 #include "ith/editor_ui/EditorUi.h"
 #include "ith/foundation/Expected.h"
@@ -197,6 +207,21 @@ struct ViewportToolbar {
     // The World/Local button's tooltip: "Scale is always along the selection's own axes" while it is
     // disabled, otherwise what the toggle does. Views a static string.
     std::string_view spaceTooltip;
+    // The Show menu's button, in ImGui's coordinates, while the menu is closed, and its Grid item
+    // while it is open; empty otherwise.
+    UiRect showButton;
+    UiRect gridItem;
+};
+
+// What draw() drew of an instance's axis triad over its image.
+struct ViewportAxisTriad {
+    // The arms in the order drawn, farthest first (axisTriad()).
+    std::array<AxisTriadArm, 3> arms;
+    // Where the arms start, in image pixels.
+    Vec2 centre{0.0f};
+    // The length in image pixels of an arm across the view: an arm ends at
+    // centre + direction * armLength.
+    float armLength = 0.0f;
 };
 
 // What draw() drew of an instance's gizmo over its image (ADR-0042 rule 24; ADR-0055 rules 4, 9, 10
@@ -301,6 +326,9 @@ public:
 
     // The gizmo `instance` drew in its last draw(), or std::nullopt when it drew none.
     [[nodiscard]] std::optional<ViewportGizmoDrawn> drawnGizmo(std::string_view instance) const;
+
+    // The axis triad `instance` drew in its last draw(), or std::nullopt when it drew none.
+    [[nodiscard]] std::optional<ViewportAxisTriad> drawnAxisTriad(std::string_view instance) const;
 
     // The play overlay `instance` drew in its last draw(), or std::nullopt when it drew none (it is
     // not the play viewport, or no session runs).

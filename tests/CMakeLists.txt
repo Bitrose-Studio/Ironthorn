@@ -862,6 +862,7 @@ if(TARGET ith_editor_core)
         SOURCES
             editor_core/AddShapeTests.cpp
             editor_core/AutomationTests.cpp
+            editor_core/AxisTriadTests.cpp
             editor_core/ContentBrowserTests.cpp
             editor_core/ContentFileOperationTests.cpp
             editor_core/ContentTestSupport.h

@@ -54,4 +54,9 @@ Value addShapeArgs(Shape shape, const EditorCamera& camera) {
     return args;
 }
 
+Value addShapeArgs(Shape shape, const Viewports& viewports) {
+    const ViewportState* viewport = viewports.find(kDefaultViewport);
+    return addShapeArgs(shape, viewport != nullptr ? viewport->camera : EditorCamera{});
+}
+
 } // namespace ith

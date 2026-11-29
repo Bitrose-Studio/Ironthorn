@@ -398,9 +398,9 @@ programmer error and leave the camera unchanged.
 `session.viewports()` is the `ith::Viewports` store (`Viewports.h`,
 [ADR-0042](../decisions/0042-editor-viewport.md) rules 3, 4, 20 and 26). It holds one
 `ViewportState` per viewport panel instance, `ith.viewport.1` to `ith.viewport.4`, whether the
-panel is open or not: the `camera`, the `gameView` flag and the image rectangle the panel reports
-(`imagePosition`, `imageSize` in window pixels; `aspect()` is 1 until the panel has drawn) and
-whether the image is hovered with nothing on top of it (`imageHovered`), the last `click` on
+panel is open or not: the `camera`, the `gameView` and `grid` flags and the image rectangle the
+panel reports (`imagePosition`, `imageSize` in window pixels; `aspect()` is 1 until the panel has
+drawn) and whether the image is hovered with nothing on top of it (`imageHovered`), the last `click` on
 the image that the panel hasn't taken yet (see [Click picking](#click-picking)), and the gizmo
 handle a drag in it holds (`gizmoDrag`, with a rotate drag's grab and angle in `gizmoRing` and
 `gizmoAngle`, a scale drag's grab and factor in `gizmoScale` and `gizmoFactor`, and either one's
@@ -432,13 +432,13 @@ newer version, a camera with a speed step outside 1–8 or a pitch outside (−�
 cameras and one warning in the `EditorViewports` log category; the next save replaces it. A
 camera's missing field keeps its default and a field it doesn't have is ignored silently, so a
 camera written with the vertical `fovY` of before ADR-0046 keeps its position, yaw and pitch and
-gets the default `fovX`. The tool, the gizmo space, each tool's snapping, the game-view flags and
-the selected viewport are session state and are not saved. Follow-up: pruning the entries of levels
-that no longer exist.
+gets the default `fovX`. The tool, the gizmo space, each tool's snapping, the game-view and grid
+flags and the selected viewport are session state and are not saved. Follow-up: pruning the
+entries of levels that no longer exist.
 
-The Viewport commands ([ADR-0042](../decisions/0042-editor-viewport.md) rule 29) are bound in
-`Keymap.json`. Those that take a `"viewport"` argument use `ith::kDefaultViewport`
-(`ith.viewport.1`) when it is left out.
+The Viewport commands are those of [ADR-0042](../decisions/0042-editor-viewport.md) rule 29 and
+`ith.viewport.toggle_grid`, added after that ADR; their keys are bound in `Keymap.json`. Those that
+take a `"viewport"` argument use `ith::kDefaultViewport` (`ith.viewport.1`) when it is left out.
 
 | Id | Key | Kind | What it does |
 |---|---|---|---|
@@ -449,6 +449,7 @@ The Viewport commands ([ADR-0042](../decisions/0042-editor-viewport.md) rule 29)
 | `ith.viewport.toggle_gizmo_space` | Ctrl + Grave | Action | World ↔ local; Ctrl + Grave works in every tool, Scale included; returns `{"space": ...}` |
 | `ith.viewport.set_snap` | | Action | Sets one tool's snapping (below); returns `{"tool", "enabled", "step"}` |
 | `ith.viewport.game_view` | G | Action | Toggles the game-view flag of `"viewport"` |
+| `ith.viewport.toggle_grid` | | Action | Toggles the grid of `"viewport"` (on at first); returns `{"viewport", "grid"}`. Added after ADR-0042 |
 | `ith.viewport.immersive` | F11 | Action | Registered; disabled with the reason "not in P2" |
 
 `ith.viewport.set_snap` takes `"tool"` (`"translate"`, the default, so scripts written before
@@ -483,8 +484,18 @@ Placing a shape needs no command of its own: `ith.entity.create` with an `ith::S
 **Add Shape** (`AddShape.h`): `kShapeChoices` lists the four shapes with their names, in
 enumerator order, and `addShapeArgs(shape, camera)` gives the arguments of `ith.entity.create` that
 add one: labelled with its name, a `ShapeRenderer` of the default colour, 2 m in front of the camera
-along its view direction, its bottom on y = 0. The Outliner's context menu runs it with the camera
-of `ith.viewport.1` ([editor UI](editor-ui.md#viewport)).
+along its view direction, its bottom on y = 0. `addShapeArgs(shape, session.viewports())` does it
+with the camera of `ith.viewport.1`, which the Outliner's context menu and the main toolbar's Place
+menu use ([editor UI](editor-ui.md#viewport)).
+
+### Axis triad
+
+`axisTriad(camera)` (`AxisTriad.h`) gives the world's +X, +Y and +Z as the camera sees them, as
+three `AxisTriadArm`s: the axis, its `direction` on the screen (right and down positive; length 1
+across the view, 0 along it) and `toViewer` (1 straight at the viewer, -1 straight away). They are
+in drawing order, the farthest first, equal ones as X, Y, Z. It uses the camera's rotation only, no
+position or perspective, and is pure math; the Viewport panel draws it
+([editor UI](editor-ui.md#viewport)).
 
 ### Viewport input
 
@@ -1255,6 +1266,8 @@ runner serves the headless tests and the editor's `--automation` run.
   wrapping, pivot tracking, orbit direction and precedence, dolly and pan, transformed world-bounds
   focus and its computed distance at several aspect ratios, and the view and reversed-Z projection
   conventions;
+- the axis triad tests: each axis's screen direction and depth looking along the axes, down and
+  from the default camera, and the far-to-near order;
 - the transaction and history tests, and the command tests (every command with undo and redo,
   refusals, argument errors);
 - the file tests (save and reopen with and without a job system, failed writes and opens, unsaved
@@ -1262,7 +1275,7 @@ runner serves the headless tests and the editor's `--automation` run.
 - the viewport tests: the store's defaults and the default camera, the viewports file's round trip
   per level, writing only when changed, a missing file (silent) and unreadable ones (one warning),
   the session keeping a level's cameras when it closes and at exit, the tool, gizmo-space, per-tool
-  snap (units, defaults, `"tool"` and invalid arguments) and game-view commands, Focus (the
+  snap (units, defaults, `"tool"` and invalid arguments), game-view and grid commands, Focus (the
   selection's world bounds at the viewport's aspect, disabled with an empty selection, not
   undoable) and Snap to Floor (the ground, stacked shapes, a plane, hanging
   below every support, entities without bounds, disabled shapes, children following their roots

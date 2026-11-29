@@ -16,7 +16,8 @@
 // it), gone again after the release or Esc, also for the yaw ring seen edge-on; and the scale gizmo
 // (ADR-0055 rules 10 and 16): its axes, planes and centre with the hovered one highlighted, and during
 // a drag the dragged one highlighted and the factor (kept inside the image likewise), gone again after
-// the release or Esc.
+// the release or Esc; and the axis triad in the image's corner, hidden in game view, and the Show
+// menu's Grid.
 
 #include "ith/editor_ui/ViewportPanel.h"
 
@@ -632,6 +633,109 @@ TEST_SUITE("editor_ui.viewport") {
         click(toolbar().spaceButton);
         CHECK(viewports.gizmoSpace() == GizmoSpace::Local);
         CHECK_FALSE(fixture.session.document().history().canUndo());
+    }
+
+    TEST_CASE("the axis triad sits in the image's bottom-left corner, follows the camera and hides in game view") {
+        ViewportFixture fixture;
+        CHECK_FALSE(fixture.panel->drawnAxisTriad(kInstance).has_value()); // not drawn yet
+        CHECK_FALSE(fixture.panel->drawnAxisTriad("ith.outliner").has_value());
+
+        const auto check = [&fixture] {
+            const std::optional<ViewportAxisTriad> triad = fixture.panel->drawnAxisTriad(kInstance);
+            REQUIRE(triad.has_value());
+            const std::array<AxisTriadArm, 3> expected = axisTriad(fixture.state().camera);
+            const Vec2 size = fixture.state().imageSize;
+            for (std::size_t i = 0; i < 3; ++i) {
+                CHECK(triad->arms[i].axis == expected[i].axis);
+                CHECK(triad->arms[i].direction.x == doctest::Approx(expected[i].direction.x));
+                CHECK(triad->arms[i].direction.y == doctest::Approx(expected[i].direction.y));
+                const Vec2 end = triad->centre + triad->arms[i].direction * triad->armLength;
+                CHECK(end.x > 0.0f);
+                CHECK(end.y < size.y);
+            }
+            CHECK(triad->armLength > 0.0f);
+            CHECK(triad->centre.x < size.x * 0.25f);
+            CHECK(triad->centre.y > size.y * 0.75f);
+        };
+        fixture.frame();
+        check();
+        const float y = fixture.panel->drawnAxisTriad(kInstance)->arms[0].direction.y;
+        fixture.state().camera.yaw += 1.0f;
+        fixture.frame();
+        check();
+        CHECK(fixture.panel->drawnAxisTriad(kInstance)->arms[0].direction.y != y);
+
+        // The Show menu's Grid leaves the triad; game view takes it away.
+        REQUIRE(fixture.session.execute("ith.viewport.toggle_grid").hasValue());
+        fixture.frame();
+        check();
+        REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+        fixture.frame();
+        CHECK_FALSE(fixture.panel->drawnAxisTriad(kInstance).has_value());
+        REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+        fixture.frame();
+        check();
+
+        // An image too small to hold it has none.
+        fixture.windowSize = {640.0f, 110.0f};
+        fixture.frame();
+        REQUIRE(fixture.panel->texture(kInstance) != 0);
+        CHECK_FALSE(fixture.panel->drawnAxisTriad(kInstance).has_value());
+    }
+
+    TEST_CASE("the Show menu's Grid hides the viewport's grid and redraws the scene once") {
+        ViewportFixture fixture;
+        fixture.second = true;
+        const auto click = [&fixture](const UiRect& rect) {
+            fixture.ui.events({mouseMoved(rect.centerX(), rect.centerY())});
+            fixture.frame();
+            fixture.ui.events({press(MouseButton::Left, rect.centerX(), rect.centerY())});
+            fixture.frame();
+            fixture.ui.events({release(MouseButton::Left, rect.centerX(), rect.centerY())});
+            fixture.frame();
+        };
+        const auto toolbar = [&fixture] {
+            const std::optional<ViewportToolbar> drawn = fixture.panel->drawnToolbar(kInstance);
+            REQUIRE(drawn.has_value());
+            return *drawn;
+        };
+        // Whether the next render, of the first viewport alone, has the grid pass.
+        const auto hasGrid = [&fixture] {
+            fixture.state().camera.position.x += 0.5f;
+            fixture.frame();
+            REQUIRE(fixture.shapePassesInLastFrame() == 1);
+            return fixture.ui.lastGraph.find("'ViewportGrid'") != std::string::npos;
+        };
+        fixture.frame();
+        fixture.frame();
+        CHECK(hasGrid());
+
+        for (const bool shown : {false, true}) {
+            CAPTURE(shown);
+            REQUIRE(toolbar().showButton.width > 0.0f);
+            CHECK(toolbar().gridItem.width == 0.0f);
+            const std::uint64_t renders = fixture.panel->renders();
+            click(toolbar().showButton);
+            fixture.frame();
+            REQUIRE(toolbar().gridItem.width > 0.0f);
+            CHECK(fixture.panel->renders() == renders); // opening the menu draws no scene
+            click(toolbar().gridItem);
+            fixture.frame();
+            CHECK(fixture.state().grid == shown);
+            CHECK(fixture.session.viewports().at(1).grid); // this viewport's flag alone
+            CHECK(fixture.panel->renders() == renders + 1);
+            CHECK(hasGrid() == shown);
+        }
+
+        // In game view the grid is hidden whatever the flag says, so toggling it draws nothing new.
+        REQUIRE(fixture.session.execute("ith.viewport.game_view").hasValue());
+        fixture.frame();
+        const std::uint64_t renders = fixture.panel->renders();
+        REQUIRE(fixture.session.execute("ith.viewport.toggle_grid").hasValue());
+        fixture.frame();
+        CHECK(fixture.panel->renders() == renders);
+        CHECK_FALSE(fixture.session.document().history().canUndo());
+        CHECK_FALSE(fixture.session.document().dirty());
     }
 
     TEST_CASE("the Outliner's Add Shape creates a cube in front of the viewport, which then draws it") {

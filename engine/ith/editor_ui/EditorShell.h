@@ -10,8 +10,12 @@
 // run now is shown disabled with its reason as the tooltip; one that fails reports its error in the
 // status bar.
 //
-// The main toolbar, a strip under the menu bar over the whole window, holds the Play In Editor
-// controls (docs/specs/play-in-editor.md 3.2; playToolbarControls). The status bar starts with the
+// The main toolbar, a strip under the menu bar over the whole window, holds the Place menu and the
+// Play In Editor controls (docs/specs/play-in-editor.md 3.2; playToolbarControls). Place (ADR-0008
+// rule 2's place-actor menu) lists the shapes (kShapeChoices); choosing one runs ith.entity.create
+// with addShapeArgs, as the Outliner's Add Shape does: one undo entry, the new entity selected. The
+// menu is disabled, with the reason as its tooltip, while that command can't run (while playing,
+// during an interaction or while a level is being opened). The status bar starts with the
 // Content Drawer button, which runs ith.content.toggle_drawer on the press
 // (docs/specs/content-browser.md 3.16), then shows the level's title, while a play session exists a
 // chip with its state and the game's elapsed time (spec 3.13, PlayIndicators.h), and the last
@@ -64,6 +68,16 @@ struct PlayToolbarControl {
     UiRect rect;
 };
 
+// The main toolbar's Place menu as the last frame drew it.
+struct PlaceMenu {
+    // Whether it can be opened: ith.entity.create can run now.
+    bool enabled = false;
+    // Its button, while the menu is closed; empty while it is open.
+    UiRect button;
+    // The shapes' items, in kShapeChoices order, while the menu is open; empty otherwise.
+    std::array<UiRect, 4> items{};
+};
+
 // What the shell keeps between frames.
 struct EditorShellState {
     // The status bar's message: the last command chosen from a menu or the toolbar, or why it failed.
@@ -83,9 +97,11 @@ struct EditorShellState {
     std::uint64_t playViewportShown = 0;
     // The main toolbar's controls as the last frame drew them, with their rectangles.
     std::vector<PlayToolbarControl> toolbar;
+    // The main toolbar's Place menu as the last frame drew it.
+    PlaceMenu place;
 };
 
-// The controls the main toolbar shows now, left to right (spec 3.2): without a session Play and
+// The play controls the main toolbar shows now, left to right (spec 3.2): without a session Play and
 // Simulate; with one Stop, Pause or Resume, Step and Eject or Possess, so Stop takes Play's place.
 // Step is disabled unless the session is paused; every control is disabled while its command can't
 // run.

@@ -1,6 +1,6 @@
 // The Viewport commands of editor_core (ADR-0042 rules 20 and 26 to 29, ADR-0055 rules 17 and 18):
-// the transform tools, Focus, Snap to Floor, the gizmo space, each tool's snapping, the game view and
-// immersive mode.
+// the transform tools, Focus, Snap to Floor, the gizmo space, each tool's snapping, the game view,
+// the grid and immersive mode.
 //
 // They change the Viewports store, which is view state, so they are Actions; only Snap to Floor
 // changes the world, as an Edit command in one transaction. World bounds are a ShapeRenderer's
@@ -264,7 +264,7 @@ Expected<Value> snapToFloor(EditorSession& session, const Value& args) {
     return detail::applyAll(session, patches);
 }
 
-// --- Gizmo space, snapping, game view, immersive ---
+// --- Gizmo space, snapping, game view, grid, immersive ---
 
 Expected<Value> toggleGizmoSpace(EditorSession& session, const Value& /*args*/) {
     Viewports& viewports = session.viewports();
@@ -360,6 +360,18 @@ Expected<Value> toggleGameView(EditorSession& session, const Value& args) {
     return result;
 }
 
+Expected<Value> toggleGrid(EditorSession& session, const Value& args) {
+    Expected<NamedViewport> viewport = viewportArg(session, "ith.viewport.toggle_grid", args);
+    if (!viewport) {
+        return makeUnexpected(std::move(viewport).error());
+    }
+    viewport->state->grid = !viewport->state->grid;
+    Value result = Value::object();
+    result.set("viewport", Value::string(std::string(viewport->instance)));
+    result.set("grid", Value::boolean(viewport->state->grid));
+    return result;
+}
+
 Expected<void> notInP2(EditorSession& /*session*/) {
     return makeError("editor.viewport.not_available", "Immersive mode is not in P2");
 }
@@ -409,6 +421,12 @@ void registerViewportCommands(CommandRegistry& registry) {
                   .category = "Viewport",
                   .kind = CommandKind::Action,
                   .execute = &toggleGameView});
+    registry.add({.id = "ith.viewport.toggle_grid",
+                  .displayName = "Toggle Grid",
+                  .tooltip = "Show or hide the viewport's grid",
+                  .category = "Viewport",
+                  .kind = CommandKind::Action,
+                  .execute = &toggleGrid});
     registry.add({.id = "ith.viewport.immersive",
                   .displayName = "Immersive Mode",
                   .tooltip = "Hide the editor around the viewport",

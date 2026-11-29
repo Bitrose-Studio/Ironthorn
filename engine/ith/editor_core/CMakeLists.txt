@@ -1,7 +1,7 @@
 # The editor's core (ADR-0029 rule 1, ADR-0037, ADR-0040, ADR-0042, ADR-0049): the editor document
 # and its world, commands and their registry, transactions and the undo history, selection, change
 # counters, the keymap, the automation runner, the panel registry and layouts, the viewports (cameras,
-# input routing, click picking, the translate gizmo, tools, Focus, Snap to Floor, Add Shape), and the
+# input routing, click picking, the translate gizmo, the axis triad, tools, Focus, Snap to Floor, Add Shape), and the
 # view models of the Outliner, Details and Content Browser panels, and the Play In Editor session
 # (ADR-0053: the game world, its schedule and tick, Pause and Step, the play camera, the spectator,
 # the Play In Editor input rules and Keep Simulation Changes). Headless: no ImGui, no window, no
@@ -13,6 +13,8 @@ ith_add_module(editor_core
     SOURCES
         AddShape.h
         AddShape.cpp
+        AxisTriad.h
+        AxisTriad.cpp
         Automation.h
         Automation.cpp
         CommandArgs.h

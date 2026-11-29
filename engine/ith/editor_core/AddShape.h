@@ -3,12 +3,13 @@
 // Placing primitive shapes (ADR-0042 rule 19), without any UI: the shapes the editor offers, by
 // name, and the arguments of ith.entity.create that add one in front of a viewport camera.
 //
-//   const ith::EditorCamera& camera = session.viewports().find(ith::kDefaultViewport)->camera;
-//   session.execute("ith.entity.create", ith::addShapeArgs(ith::Shape::Cube, camera));
+//   session.execute("ith.entity.create", ith::addShapeArgs(ith::Shape::Cube, session.viewports()));
 //
-// Every function here may be called from any thread.
+// Every function here may be called from any thread, except the overload that reads the Viewports
+// store (main thread, like the store).
 
 #include "ith/editor_core/EditorCamera.h"
+#include "ith/editor_core/Viewports.h"
 #include "ith/serialization/Value.h"
 #include "ith/shapes/ShapeRenderer.h"
 
@@ -37,5 +38,9 @@ inline constexpr float kAddShapeDistance = 2.0f;
 // lifted or lowered so the bottom of its bounds rests on y = 0. Precondition (asserted): `shape` is
 // one of the enumerators; otherwise a cube is added.
 [[nodiscard]] serialization::Value addShapeArgs(Shape shape, const EditorCamera& camera);
+
+// The same in front of the camera of `viewports`' default viewport (kDefaultViewport): what the
+// editor's menus (the Outliner's Add Shape, the main toolbar's Place) add.
+[[nodiscard]] serialization::Value addShapeArgs(Shape shape, const Viewports& viewports);
 
 } // namespace ith
