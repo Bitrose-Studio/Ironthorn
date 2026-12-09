@@ -4,6 +4,7 @@
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/LayoutSession.h"
 #include "ith/editor_core/PanelRegistry.h"
+#include "ith/editor_ui/Icons.h"
 #include "ith/serialization/Value.h"
 
 #include <imgui.h>
@@ -20,10 +21,6 @@ namespace ith {
 namespace {
 
 constexpr std::string_view kIdSeparator = "###";
-
-std::string windowName(const PanelRegistry& panels, std::string_view instance) {
-    return panels.title(instance) + std::string(kIdSeparator) + std::string(instance);
-}
 
 // The instance id of a panel window ("<title>###<instance id>"), or empty for other windows.
 std::string_view instanceOf(const ImGuiWindow& window) {
@@ -49,10 +46,10 @@ struct Builder {
         const LayoutNode& node = tree.nodes[index];
         if (!node.split) {
             for (const std::string& tab : node.tabs) {
-                ImGui::DockBuilderDockWindow(windowName(*panels, tab).c_str(), id);
+                ImGui::DockBuilderDockWindow(panelWindowName(*panels, tab).c_str(), id);
             }
             if (!node.active.empty()) {
-                actives.emplace_back(id, windowName(*panels, node.active));
+                actives.emplace_back(id, panelWindowName(*panels, node.active));
             }
             return;
         }
@@ -119,6 +116,16 @@ std::uint32_t readNode(const ImGuiDockNode& dock, LayoutTree& tree, const std::v
 
 } // namespace
 
+std::string panelWindowName(const PanelRegistry& panels, std::string_view instance) {
+    std::string name;
+    if (const std::optional<PanelInstance> resolved = panels.resolve(instance); resolved.has_value()) {
+        if (const Icon* icon = panelIcon(resolved->panel->id); icon != nullptr) {
+            name = iconText(*icon) + "  ";
+        }
+    }
+    return name + panels.title(instance) + std::string(kIdSeparator) + std::string(instance);
+}
+
 DockLayout::DockLayout(EditorSession& session) : m_session(&session) {
     session.layouts().setReadBack([this] { readBack(); });
 }
@@ -134,7 +141,7 @@ void DockLayout::build() {
 
     // Floating nodes of panel windows go with the old tree.
     for (const std::string& instance : panels.instanceIds()) {
-        const ImGuiWindow* window = ImGui::FindWindowByName(windowName(panels, instance).c_str());
+        const ImGuiWindow* window = ImGui::FindWindowByName(panelWindowName(panels, instance).c_str());
         if (window != nullptr && window->DockNode != nullptr) {
             const ImGuiDockNode* root = ImGui::DockNodeGetRootNode(window->DockNode);
             if (root->ID != m_dockSpace) {
@@ -203,7 +210,7 @@ void DockLayout::readBack() {
         return extent > 0.0f ? static_cast<double>((value - origin) / extent) : 0.0;
     };
     for (const std::string& instance : open) {
-        const ImGuiWindow* window = ImGui::FindWindowByName(windowName(panels, instance).c_str());
+        const ImGuiWindow* window = ImGui::FindWindowByName(panelWindowName(panels, instance).c_str());
         if (window == nullptr) {
             continue;
         }
@@ -288,7 +295,7 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
             continue;
         }
         bool keepOpen = true;
-        const std::string name = windowName(panels, instance);
+        const std::string name = panelWindowName(panels, instance);
         ImGui::SetNextWindowClass(&panelClass);
         if (ImGui::Begin(name.c_str(), &keepOpen) && resolved->panel->draw) {
             resolved->panel->draw(instance);
@@ -300,7 +307,7 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
     }
     if (const std::optional<std::string> focus = m_session->layouts().takeFocusRequest(); focus.has_value()) {
         if (panels.resolve(*focus).has_value()) {
-            ImGui::SetWindowFocus(windowName(panels, *focus).c_str());
+            ImGui::SetWindowFocus(panelWindowName(panels, *focus).c_str());
         }
     }
 

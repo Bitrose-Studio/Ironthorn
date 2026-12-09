@@ -1,7 +1,8 @@
 // A golden screenshot of the editor shell in the default layout (ADR-0029 rule 18, ADR-0040 rule 19):
 // the main menu bar, the engine's Default layout (an empty central area, as the Viewport panel is
 // not registered here, and the Output Log, empty, below it; the Outliner above Details on the right,
-// both of the empty level) and the status bar over an untitled level, 1280 x 720 at display scale 1,
+// both of the empty level, the Outliner with its "Untitled" level row; each tab with its panel's icon)
+// and the status bar over an untitled level, 1280 x 720 at display scale 1,
 // a fixed time step and no caret blink, rendered on the software GPU of each backend (WARP on
 // Direct3D 12, lavapipe on Vulkan) with the UI shader compiled from Slang at run time, read back and
 // compared with tests/editor_ui_gpu/golden/shell_<backend>.ppm (GoldenImage.h: a pixel differs when a

@@ -9,7 +9,8 @@
 //   ith::registerOutputLog(session.panels(), log);   // the "ith.output_log" panel
 //
 // Each frame it draws, it takes the records written since the last frame and shows them oldest
-// first, coloured by level, with a level filter (all, warnings and errors, errors only), a search
+// first, each after the time it was made ("[14:05:09]", dimmed; outputLogTime), coloured by level,
+// with a level filter (all, warnings and errors, errors only), a search
 // box (case-insensitive, over category and message) and Clear. It keeps at most as many records as
 // the buffer does, and scrolls to the newest record while the view is at the bottom.
 
@@ -17,6 +18,7 @@
 #include "ith/foundation/Log.h"
 #include "ith/foundation/LogRingBuffer.h"
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -68,6 +70,10 @@ private:
     OutputLogFilter m_filter = OutputLogFilter::All;
     std::string m_search;
 };
+
+// The time of a record as the Output Log shows it: "HH:MM:SS", 24-hour, in the user's time zone
+// (localTimeOfDay).
+[[nodiscard]] std::string outputLogTime(std::chrono::system_clock::time_point time);
 
 // Registers the "ith.output_log" panel (Output Log, docked at the bottom, one instance) drawing
 // `log`, which must outlive the registry's use.

@@ -1113,6 +1113,29 @@ Expected<void> Platform::setGamepadLed(DeviceId gamepad, std::uint8_t red, std::
     return {};
 }
 
+TimeOfDay localTimeOfDay(std::chrono::system_clock::time_point time) noexcept {
+    using std::chrono::nanoseconds;
+    using std::chrono::system_clock;
+    // SDL_Time is 64-bit nanoseconds since 1970 (SDL_MIN_TIME to SDL_MAX_TIME): clamp before
+    // converting, so a time outside it can't overflow.
+    constexpr auto kLowest = std::chrono::duration_cast<system_clock::duration>(nanoseconds(SDL_MIN_TIME));
+    constexpr auto kHighest = std::chrono::duration_cast<system_clock::duration>(nanoseconds(SDL_MAX_TIME));
+    const auto sinceEpoch =
+        std::chrono::duration_cast<nanoseconds>(std::clamp(time.time_since_epoch(), kLowest, kHighest));
+    SDL_DateTime local{};
+    if (SDL_TimeToDateTime(static_cast<SDL_Time>(sinceEpoch.count()), &local, true)) {
+        return {.hour = static_cast<std::uint8_t>(local.hour),
+                .minute = static_cast<std::uint8_t>(local.minute),
+                .second = static_cast<std::uint8_t>(local.second)};
+    }
+    // UTC: the time since the start of its day.
+    const std::chrono::hh_mm_ss utc(std::chrono::floor<std::chrono::seconds>(sinceEpoch) -
+                                    std::chrono::floor<std::chrono::days>(sinceEpoch));
+    return {.hour = static_cast<std::uint8_t>(utc.hours().count()),
+            .minute = static_cast<std::uint8_t>(utc.minutes().count()),
+            .second = static_cast<std::uint8_t>(utc.seconds().count())};
+}
+
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): reads m_owner when asserts are on
 void Platform::assertUsable() const {
     ITH_ASSERT_MSG(m_owner, "Platform used after it was moved from");

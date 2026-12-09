@@ -53,7 +53,7 @@ void appendEntries(const EditorSession& session, const World& world, Entity enti
     if (stable == nullptr && !showSpawned) {
         return;
     }
-    OutlinerEntry entry{.disabled = world.has<Disabled>(entity)};
+    OutlinerEntry entry{.entity = entity, .disabled = world.has<Disabled>(entity)};
     std::uint64_t key = 0;
     if (stable != nullptr) {
         const std::string* label = detail::labelOf(session, world, entity);

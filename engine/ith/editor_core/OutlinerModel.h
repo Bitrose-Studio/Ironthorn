@@ -31,6 +31,7 @@
 // ith.entity.detach with "before", so each drop is one undo entry. Main thread only.
 
 #include "ith/editor_core/TreeViewModel.h"
+#include "ith/foundation/Entity.h"
 #include "ith/foundation/Expected.h"
 #include "ith/foundation/Uuid.h"
 
@@ -49,6 +50,9 @@ class EditorSession;
 struct OutlinerEntry {
     // The nil id for an entity spawned during play.
     Uuid id;
+    // The entity in the active world the rows were built from, for reading its components while
+    // drawing (the row's icon); stale, so World lookups give null, once it is despawned.
+    Entity entity;
     std::string label;
     // Spawned in the game world during play: no stable id, shown greyed, not selectable.
     bool spawned = false;

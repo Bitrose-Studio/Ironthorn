@@ -62,14 +62,26 @@ inline constexpr Icon kStep{"step-forward", 0xE3EA};
 inline constexpr Icon kPossess{"gamepad-2", 0xE0DF};
 inline constexpr Icon kEject{"eject", 0xE733};
 inline constexpr Icon kKeepChanges{"clipboard-check", 0xE219};
+// Outliner rows: an entity's shape (a cube is kBox), or a generic entity.
+inline constexpr Icon kSphere{"circle", 0xE076};
+inline constexpr Icon kPlane{"square", 0xE167};
+inline constexpr Icon kCylinder{"cylinder", 0xE525};
+inline constexpr Icon kEntity{"axis-3d", 0xE2FE};
+// The panels' tabs (panelIcon).
+inline constexpr Icon kViewport{"monitor", 0xE11D};
+inline constexpr Icon kOutliner{"list-tree", 0xE408};
+inline constexpr Icon kDetails{"sliders-horizontal", 0xE29A};
+inline constexpr Icon kContentBrowser{"folder-tree", 0xE33C};
+inline constexpr Icon kOutputLog{"scroll-text", 0xE45F};
 
 // Every icon above, for the codepoint check.
-inline constexpr std::array kAll{kFilePlus, kFolderOpen,   kSave,      kSaveAll,      kUndo,     kRedo,       kTrash,
-                                 kCopy,     kPencil,       kSelectAll, kCircleX,      kPlus,     kReset,      kSearch,
-                                 kClose,    kFolder,       kFile,      kFileQuestion, kFileText, kMap,        kBox,
-                                 kImage,    kMusic,        kWarning,   kRefresh,      kGrid,     kList,       kFilter,
-                                 kSort,     kChevronRight, kImport,    kFolderPlus,   kFolders,  kPlay,       kSimulate,
-                                 kPause,    kStop,         kStep,      kPossess,      kEject,    kKeepChanges};
+inline constexpr std::array kAll{
+    kFilePlus,  kFolderOpen, kSave,         kSaveAll,        kUndo,        kRedo,    kTrash,   kCopy,     kPencil,
+    kSelectAll, kCircleX,    kPlus,         kReset,          kSearch,      kClose,   kFolder,  kFile,     kFileQuestion,
+    kFileText,  kMap,        kBox,          kImage,          kMusic,       kWarning, kRefresh, kGrid,     kList,
+    kFilter,    kSort,       kChevronRight, kImport,         kFolderPlus,  kFolders, kPlay,    kSimulate, kPause,
+    kStop,      kStep,       kPossess,      kEject,          kKeepChanges, kSphere,  kPlane,   kCylinder, kEntity,
+    kViewport,  kOutliner,   kDetails,      kContentBrowser, kOutputLog};
 
 } // namespace icons
 
@@ -78,5 +90,9 @@ inline constexpr std::array kAll{kFilePlus, kFolderOpen,   kSave,      kSaveAll,
 
 // The icon of the command `id` in menus and toolbars, or null when it has none.
 [[nodiscard]] const Icon* commandIcon(std::string_view id) noexcept;
+
+// The icon of the panel `panelId` (a PanelDesc id such as "ith.outliner", not an instance id) on its
+// tab and in the Window menu, or null when it has none.
+[[nodiscard]] const Icon* panelIcon(std::string_view panelId) noexcept;
 
 } // namespace ith

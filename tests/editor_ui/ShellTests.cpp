@@ -1,5 +1,6 @@
 // The editor shell (menus from the command registry with keymap chords, the toolbar's Place menu,
-// dock space, status bar), the icons checked against the pinned Lucide font, the UI shader source and the idle policy.
+// dock space, status bar, start-up summary), the icons checked against the pinned Lucide font and the
+// panels' icons, the UI shader source and the idle policy.
 
 #include "ith/config/Config.h"
 #include "ith/ecs/Hierarchy.h"
@@ -13,7 +14,11 @@
 #include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/IdlePolicy.h"
 #include "ith/file_system/FileSystem.h"
+#include "ith/foundation/Log.h"
+#include "ith/foundation/LogRingBuffer.h"
+#include "ith/foundation/Version.h"
 #include "ith/reflection/TypeRegistry.h"
+#include "ith/rhi/Capabilities.h"
 #include "ith/shapes/ShapeRenderer.h"
 
 #include "EditorUiTestSupport.h"
@@ -23,6 +28,8 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 ITH_DECLARE_REFLECTION_MODULE(ecs)
@@ -55,6 +62,41 @@ Keymap engineKeymap(const EditorSession& session) {
 } // namespace
 
 TEST_SUITE("editor_ui.shell") {
+    TEST_CASE("the start-up summary goes through the log: version, project, renderer and level") {
+        EditorSession session(types(), {.projectDirectory = "Projects/Sample"});
+        rhi::Capabilities gpu;
+        gpu.backend = rhi::Backend::D3D12;
+        gpu.adapter.name = "Test GPU";
+        rhi::Capabilities software;
+        software.backend = rhi::Backend::Vulkan;
+        software.adapter.name = "llvmpipe";
+        software.adapter.software = true;
+        const rhi::Capabilities none; // the null device
+
+        LogRingBuffer history(32);
+        REQUIRE(addLogSink(history.sink()).hasValue());
+        logEditorStartup(session, gpu);
+        logEditorStartup(session, software);
+        logEditorStartup(session, none);
+        CHECK(removeLogSink(history.sink()));
+
+        std::vector<LogEntry> entries;
+        static_cast<void>(history.read(0, entries));
+        std::vector<std::string> lines;
+        for (const LogEntry& entry : entries) {
+            CHECK(entry.level == LogLevel::Info);
+            CHECK(std::string_view(entry.category->name()) == "Editor");
+            lines.push_back(entry.message);
+        }
+        const std::string version = "Ironthorn " + std::string(kEngineVersionString) + " editor";
+        CHECK(lines == std::vector<std::string>{version, "Project: Projects/Sample",
+                                                "Rendering with Direct3D 12 on 'Test GPU'", "Level: Untitled", version,
+                                                "Project: Projects/Sample",
+                                                "Rendering with Vulkan on 'llvmpipe' (software)", "Level: Untitled",
+                                                version, "Project: Projects/Sample",
+                                                "Rendering on the null device: nothing is drawn", "Level: Untitled"});
+    }
+
     TEST_CASE("the File and Edit menus list their commands in menu order") {
         EditorSession session(types());
         const std::vector<std::string> file = menuCommands(session, "File");
@@ -244,6 +286,21 @@ TEST_SUITE("editor_ui.icons") {
         REQUIRE(commandIcon("ith.edit.undo") != nullptr);
         CHECK(commandIcon("ith.edit.undo")->name == "undo-2");
         CHECK(commandIcon("ith.query.document") == nullptr);
+    }
+
+    TEST_CASE("each editor panel has an icon, named by its panel id") {
+        const std::vector<std::pair<std::string, std::string>> expected = {
+            {"ith.viewport", "monitor"},           {"ith.outliner", "list-tree"},
+            {"ith.details", "sliders-horizontal"}, {"ith.content_browser", "folder-tree"},
+            {"ith.output_log", "scroll-text"},
+        };
+        for (const auto& [panel, name] : expected) {
+            CAPTURE(panel);
+            REQUIRE(panelIcon(panel) != nullptr);
+            CHECK(panelIcon(panel)->name == name);
+        }
+        CHECK(panelIcon("ith.viewport.1") == nullptr); // an instance id, not a panel id
+        CHECK(panelIcon("ith.test_other") == nullptr);
     }
 }
 

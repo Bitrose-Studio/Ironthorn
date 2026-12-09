@@ -2,9 +2,12 @@
 
 #include "ith/ecs/Hierarchy.h"
 #include "ith/ecs/Query.h"
+#include "ith/file_system/Path.h"
 #include "ith/foundation/Assert.h"
 #include "ith/foundation/Entity.h"
 
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,6 +15,14 @@ namespace ith {
 
 EditorDocument::EditorDocument() : m_levelId(Uuid::generate()) {
     m_history.reset();
+}
+
+std::string EditorDocument::name() const {
+    if (m_path.empty()) {
+        return "Untitled";
+    }
+    const std::string_view file = fs::fileName(m_path);
+    return std::string(file.substr(0, file.size() - fs::extension(file).size()));
 }
 
 void EditorDocument::reset() {

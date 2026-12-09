@@ -290,7 +290,8 @@ public:
     // Starts opening the level file at `path`: read on the background lane, then loaded all or
     // nothing. Until it finishes the document is busy (opening()). Fails with
     // "editor.document.save_in_progress" and "editor.document.busy"; a failed read or load is
-    // reported later through lastFileError(), and the open level stays as it was.
+    // reported later through lastFileError(), and the open level stays as it was. A level that
+    // opened is logged at Info in the category "Editor": "Opened level Main (Content/Levels/Main.ithmap)".
     Expected<void> open(std::string_view path);
 
     // Replaces the level with an untitled, empty one. Fails as open does.

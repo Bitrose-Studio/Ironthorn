@@ -39,6 +39,7 @@ ith_add_module(editor_core
         EditorLayout.h
         EditorLayout.cpp
         EditorLabel.h
+        EditorLog.h
         EditorPreferences.h
         EditorSession.h
         EditorSession.cpp

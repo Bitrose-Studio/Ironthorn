@@ -3,7 +3,9 @@
 // shortcuts, the main toolbar with Play In Editor's controls, the dock space with the panels
 // (Viewport, Outliner, Details, Content Browser, Output Log) in the last session's layout, the
 // content drawer on Ctrl + Space, and the status bar - over one editor session of a project, whose
-// Content folder is scanned when it opens. A play session ticks once per frame while it runs.
+// Content folder is scanned when it opens. A play session ticks once per frame while it runs. The
+// Output Log's sink is installed early: records logged after it (the warnings, routed through the
+// log, and the start-up summary of logEditorStartup once the device exists) appear in the panel.
 //
 //   ironthorn_editor --project <dir>            edits the project in <dir>
 //   ironthorn_editor ... --user-dir <dir>       the user configuration layer (default: the user's
@@ -26,6 +28,7 @@
 #include "ith/asset_importers/GltfImporter.h"
 #include "ith/config/Config.h"
 #include "ith/editor_core/Automation.h"
+#include "ith/editor_core/EditorLog.h"
 #include "ith/editor_core/EditorPreferences.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Keymap.h"
@@ -49,7 +52,6 @@
 #include "ith/foundation/Assert.h"
 #include "ith/foundation/LogRingBuffer.h"
 #include "ith/foundation/Profile.h"
-#include "ith/foundation/Version.h"
 #include "ith/input/Input.h"
 #include "ith/jobs/JobSystem.h"
 #include "ith/platform/Platform.h"
@@ -85,6 +87,9 @@ ITH_DECLARE_REFLECTION_MODULE(shapes)
 
 namespace {
 
+// The logging macros find the category by unqualified lookup.
+using ith::g_logCategoryEditor;
+
 using Clock = std::chrono::steady_clock;
 
 constexpr ith::rhi::Format kTargetFormat = ith::rhi::Format::B8G8R8A8Srgb;
@@ -105,8 +110,10 @@ int fail(const ith::Error& error) {
     return 1;
 }
 
+// The editor's warnings go through the log (category Editor): to stderr through the built-in sink,
+// and, once its sink is installed, to the Output Log.
 void warn(const ith::Error& error) {
-    std::fprintf(stderr, "ironthorn_editor: warning: %s (%s)\n", error.message.c_str(), error.code.c_str());
+    ITH_LOG_WARNING(Editor, "{} ({})", error.message, error.code);
 }
 
 // The command line.
@@ -426,7 +433,7 @@ void applyInput(const ith::Input& input, ith::Window& window) {
 
 // Ends the session at exit: a save still writing finishes (ADR-0037 rule 16), what the user arranged
 // since the last read-back goes into the session layout, the open level's viewport cameras are
-// remembered for the next session (ADR-0042 rule 4), and the session's warnings are printed.
+// remembered for the next session (ADR-0042 rule 4), and the session's warnings are logged.
 void finishSession(ith::EditorSession& session, ith::DockLayout& dock) {
     session.waitIdle();
     dock.readBack();
@@ -556,6 +563,13 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     if (!layers) {
         return fail(layers.error());
     }
+    // Records logged from here on also appear in the Output Log: the configuration and keymap
+    // warnings, then the start-up summary once the device exists.
+    ith::LogRingBuffer logHistory(kLogHistory);
+    const ith::Expected<void> sinkAdded = ith::addLogSink(logHistory.sink());
+    if (!sinkAdded) {
+        warn(sinkAdded.error()); // still reaches stderr
+    }
     ith::Config config(std::move(*layers));
     const ith::EditorPreferences preferences = config.get(ith::kEditorPreferences);
 
@@ -583,7 +597,8 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     if (!shaders) {
         return fail(shaders.error());
     }
-    std::printf("ironthorn_editor: rendering on '%s'\n", capabilities.adapter.name.c_str());
+    // The start-up summary, once the device it names exists.
+    ith::logEditorStartup(session, capabilities);
 
     // Declared in the order they must go: the UI and its passes before the pool, the pool and the
     // target before the device.
@@ -649,13 +664,8 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
         input.addConsumer({.window = window.id(), .layer = ith::ConsumerLayer::Game, .consumer = &spectator});
     session.setPlayInput(&input, window.id());
 
-    // The Output Log shows the log from here on; the dock space restores the last session's layout,
-    // or the default one (ADR-0040 rule 16), once the panels are registered.
-    ith::LogRingBuffer logHistory(kLogHistory);
-    const ith::Expected<void> sinkAdded = ith::addLogSink(logHistory.sink());
-    if (!sinkAdded) {
-        warn(sinkAdded.error());
-    }
+    // The dock space restores the last session's layout, or the default one (ADR-0040 rule 16), once
+    // the panels are registered.
     // Registered in the Window menu's order (ADR-0040 rule 3); the Outliner is also the Rename prompt.
     ith::registerViewport(session.panels(), **viewportPanel);
     ith::OutlinerPanel outliner(session);
@@ -798,7 +808,5 @@ int main(int argc, char** argv) { // NOLINT(misc-const-correctness): the signatu
     if (!window) {
         return fail(window.error());
     }
-    std::printf("Ironthorn %.*s editor: project %s\n", static_cast<int>(ith::kEngineVersionString.size()),
-                ith::kEngineVersionString.data(), options->project.c_str());
     return runEditor(*options, *platform, jobs, *window);
 }

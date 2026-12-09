@@ -3,17 +3,20 @@
 // selects, F2 renames in place, a drag reparents, a Details slider drag is one undo entry with a
 // live preview, Esc cancels it, a drag that can't begin an edit changes nothing, a click types a
 // number into a field (a rotation in degrees, several entities at once), and one drag edits every
-// selected entity. Each panel is drawn in a fixed window so the tests know where its rows are.
+// selected entity; the Outliner's level row, row icons and search clear button. Each panel is drawn
+// in a fixed window so the tests know where its rows are.
 
 #include "ith/config/Config.h"
 #include "ith/ecs/Hierarchy.h"
 #include "ith/ecs/StableId.h"
 #include "ith/ecs/World.h"
+#include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/EditorLabel.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Keymap.h"
 #include "ith/editor_core/PanelRegistry.h"
 #include "ith/editor_ui/DetailsPanel.h"
+#include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/OutlinerPanel.h"
 #include "ith/foundation/Log.h"
 #include "ith/foundation/LogRingBuffer.h"
@@ -28,12 +31,14 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 ITH_DECLARE_REFLECTION_MODULE(ecs)
 ITH_DECLARE_REFLECTION_MODULE(editor_core)
+ITH_DECLARE_REFLECTION_MODULE(shapes)
 
 using namespace ith;
 using namespace ith::test::ui;
@@ -45,6 +50,7 @@ const TypeRegistry& types() {
         TypeRegistry result;
         generated::registerReflection_ecs(result);
         generated::registerReflection_editor_core(result);
+        generated::registerReflection_shapes(result);
         return result;
     }();
     return kTypes;
@@ -559,5 +565,99 @@ TEST_SUITE("editor_ui.panels") {
         REQUIRE(fixture.session.execute("ith.edit.undo").hasValue());
         CHECK(fixture.transformOf(1).translation.x == 0.0f);
         CHECK(fixture.transformOf(2).translation.x == 5.0f);
+    }
+
+    TEST_CASE("the Outliner's first row names the level, Untitled or its file's name, above the entities") {
+        PanelFixture fixture;
+        fixture.create(1, "Table");
+        fixture.frames(3);
+        const std::optional<UiRect> level = fixture.outliner.levelRowRect();
+        REQUIRE(level.has_value());
+        const UiRect table = fixture.row(1);
+        // The entities are below it, one level deeper.
+        CHECK(table.y >= level->y + level->height - 1.0f);
+        CHECK(table.x >= level->x + ImGui::GetStyle().IndentSpacing - 1.0f);
+        std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        const std::size_t untitled = text.find(iconText(icons::kMap) + "  Untitled");
+        REQUIRE(untitled != std::string::npos);
+        CHECK(untitled < text.find("Table"));
+
+        // The row only names the level: a click on it neither selects nor clears the selection.
+        fixture.select({1});
+        fixture.click(level->centerX(), level->centerY());
+        CHECK(fixture.session.document().selection().entities() == std::vector<Uuid>{idOf(1)});
+        CHECK_FALSE(fixture.outliner.model().renaming().has_value());
+
+        fixture.session.document().adopt(Uuid::generate(), "Content/Levels/Main.ithmap");
+        fixture.frames(2);
+        text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(text.find(iconText(icons::kMap) + "  Main") != std::string::npos);
+        CHECK(text.find("Untitled") == std::string::npos);
+    }
+
+    TEST_CASE("each Outliner row shows its shape's icon, or the entity icon without a shape") {
+        PanelFixture fixture;
+        fixture.create(1, "Table");
+        for (const ShapeChoice& choice : kShapeChoices) {
+            REQUIRE(
+                fixture.session.execute("ith.entity.create", addShapeArgs(choice.shape, fixture.session.viewports()))
+                    .hasValue());
+        }
+        fixture.frames(3);
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(text.find(iconText(icons::kEntity) + "  Table") != std::string::npos);
+        CHECK(text.find(iconText(icons::kBox) + "  Cube") != std::string::npos);
+        CHECK(text.find(iconText(icons::kSphere) + "  Sphere") != std::string::npos);
+        CHECK(text.find(iconText(icons::kPlane) + "  Plane") != std::string::npos);
+        CHECK(text.find(iconText(icons::kCylinder) + "  Cylinder") != std::string::npos);
+
+        // A changed shape changes the icon without rebuilding the rows; a stale handle has the entity
+        // icon. The last shape added, the cylinder, is the selection.
+        const World& world = fixture.session.document().world();
+        const Uuid cylinderId = fixture.session.document().selection().entities().front();
+        const Entity cylinder = world.findByStableId(cylinderId);
+        CHECK(&outlinerIcon(world, cylinder) == &icons::kCylinder);
+        CHECK(&outlinerIcon(world, Entity{}) == &icons::kEntity);
+        const std::uint64_t rebuilds = fixture.outliner.model().rebuilds();
+        const auto args = serialization::parseJson(R"({"ids": [")" + cylinderId.toString() +
+                                                   R"("], "path": "ith::ShapeRenderer.shape", "value": "Sphere"})");
+        REQUIRE(args.hasValue());
+        REQUIRE(fixture.session.execute("ith.entity.set_property", *args).hasValue());
+        fixture.frames(2);
+        CHECK(fixture.outliner.model().rebuilds() == rebuilds);
+        CHECK(&outlinerIcon(world, cylinder) == &icons::kSphere);
+        const std::string changed = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(changed.find(iconText(icons::kSphere) + "  Cylinder") != std::string::npos);
+    }
+
+    TEST_CASE("the Outliner's search filters the rows, and its clear button empties it") {
+        PanelFixture fixture;
+        fixture.create(1, "Table");
+        fixture.create(2, "Lamp");
+        fixture.frames(3);
+        CHECK_FALSE(fixture.outliner.clearSearchRect().has_value()); // nothing to clear
+        const UiRect field = *fixture.outliner.searchRect();
+        fixture.click(field.centerX(), field.centerY());
+        fixture.step({.type = EventType::TextInput, .text = "lamp"});
+        fixture.frames(2);
+        CHECK(fixture.outliner.search() == "lamp");
+        CHECK(fixture.outliner.model().tree().filter() == "lamp");
+        CHECK_FALSE(fixture.outliner.rowRect(idOf(1)).has_value());
+        CHECK(fixture.outliner.rowRect(idOf(2)).has_value());
+        // The field makes room for the button beside it.
+        const std::optional<UiRect> clear = fixture.outliner.clearSearchRect();
+        REQUIRE(clear.has_value());
+        CHECK(fixture.outliner.searchRect()->x + fixture.outliner.searchRect()->width <= clear->x);
+        CHECK(clear->centerY() == doctest::Approx(fixture.outliner.searchRect()->centerY()).epsilon(0.01));
+
+        fixture.click(clear->centerX(), clear->centerY());
+        fixture.frames(2);
+        CHECK(fixture.outliner.search().empty());
+        CHECK(fixture.outliner.model().tree().filter().empty());
+        CHECK(fixture.outliner.rowRect(idOf(1)).has_value());
+        CHECK(fixture.outliner.rowRect(idOf(2)).has_value());
+        CHECK_FALSE(fixture.outliner.clearSearchRect().has_value());
+        // The field is empty again: typing starts a new search.
+        CHECK(drawnText(fixture.ui, [&fixture] { fixture.draw(); }).find("lamp") == std::string::npos);
     }
 }

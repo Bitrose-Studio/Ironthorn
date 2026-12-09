@@ -2,10 +2,13 @@
 
 #include "ith/editor_core/PanelRegistry.h"
 #include "ith/foundation/StringUtils.h"
+#include "ith/platform/Platform.h"
 
 #include <imgui.h>
 
 #include <array>
+#include <format>
+#include <string>
 #include <string_view>
 
 namespace ith {
@@ -110,6 +113,9 @@ void OutputLog::draw() {
                 if (colored) {
                     ImGui::PushStyleColor(ImGuiCol_Text, colorOf(entry.level >= LogLevel::Error ? m_error : m_warning));
                 }
+                const std::string time = "[" + outputLogTime(entry.time) + "]";
+                ImGui::TextDisabled("%s", time.c_str());
+                ImGui::SameLine();
                 const std::string_view level = logLevelName(entry.level);
                 ImGui::Text("%s: %.*s: %s", entry.category->name(), static_cast<int>(level.size()), level.data(),
                             entry.message.c_str());
@@ -123,6 +129,11 @@ void OutputLog::draw() {
         }
     }
     ImGui::EndChild();
+}
+
+std::string outputLogTime(std::chrono::system_clock::time_point time) {
+    const TimeOfDay local = localTimeOfDay(time);
+    return std::format("{:02}:{:02}:{:02}", int{local.hour}, int{local.minute}, int{local.second});
 }
 
 void registerOutputLog(PanelRegistry& panels, OutputLog& log) {

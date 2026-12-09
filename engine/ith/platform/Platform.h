@@ -2,7 +2,8 @@
 
 // The platform layer: initialization, windows, the per-frame event pump with device input
 // (keyboard, text, mouse, gamepads, files dropped from other applications), gamepad output, the
-// clipboard, the cursor and the open-file dialog (ADR-0012, ADR-0013, ADR-0049 rules 24 and 25).
+// clipboard, the cursor and the open-file dialog (ADR-0012, ADR-0013, ADR-0049 rules 24 and 25),
+// and the local time of day (localTimeOfDay).
 //
 //   ith::Expected<ith::Platform> platform = ith::Platform::create();
 //   if (!platform) {
@@ -97,6 +98,20 @@ struct OpenFileDialogDesc {
     // Whether the user may choose several files.
     bool allowMany = false;
 };
+
+// A wall-clock time of day: hour 0 to 23, minute 0 to 59, second 0 to 59 (60 only where the
+// operating system reports a leap second).
+struct TimeOfDay {
+    std::uint8_t hour = 0;
+    std::uint8_t minute = 0;
+    std::uint8_t second = 0;
+};
+
+// The time of day of `time` in the user's time zone, daylight saving time included, as the
+// operating system converts it; in UTC when it can't. The range converted is that of 64-bit
+// nanoseconds since 1970, about 1677-09-21 to 2262-04-11 UTC; a time outside it is clamped to its
+// nearest end. Needs no Platform; thread-safe.
+[[nodiscard]] TimeOfDay localTimeOfDay(std::chrono::system_clock::time_point time) noexcept;
 
 struct PlatformDesc {
     // The video driver to use: "windows", "wayland", "x11", or "offscreen", which needs no

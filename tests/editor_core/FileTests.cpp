@@ -2,7 +2,7 @@
 // Save with and without a job system, a reopened level equal to the saved one, the saved marker
 // across a failed write, unsaved changes before New and Open, a failed open that keeps the level,
 // commands refused while a level opens, opening by asset id, the level id after Save As (ADR-0050
-// item 9), and what the queries return.
+// item 9), what the queries return, and the level's name and the log line of an open.
 
 #include "ith/asset_database/AssetDatabase.h"
 #include "ith/asset_database/AssetHeader.h"
@@ -10,6 +10,8 @@
 #include "ith/editor_core/EditorSession.h"
 #include "ith/file_system/FileSystem.h"
 #include "ith/file_system/Path.h"
+#include "ith/foundation/Log.h"
+#include "ith/foundation/LogRingBuffer.h"
 #include "ith/jobs/JobSystem.h"
 
 #include "EditorCoreComponents.h"
@@ -17,11 +19,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <ostream> // doctest prints std::string operands through an ostream
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -480,5 +484,39 @@ TEST_SUITE("editor_core.files") {
         CHECK(hashOf(session) != before);
         run(session, "ith.edit.undo");
         CHECK(hashOf(session) == before);
+    }
+
+    TEST_CASE("the level's name is its file name without the extension, Untitled without one; an open is logged") {
+        TempProject project;
+        EditorSession session(types(), {.projectDirectory = project.root()});
+        CHECK(session.document().name() == "Untitled");
+        build(session);
+        run(session, "ith.file.save_as", R"({"path": "Content/Levels/Room.ithmap"})");
+        session.waitIdle();
+        CHECK(session.document().name() == "Room");
+        run(session, "ith.file.new_level", "{}");
+        CHECK(session.document().name() == "Untitled");
+
+        ith::LogRingBuffer history(16);
+        REQUIRE(ith::addLogSink(history.sink()).hasValue());
+        run(session, "ith.file.open_level", R"({"path": "Content/Levels/Room.ithmap"})");
+        session.waitIdle();
+        REQUIRE_FALSE(session.lastFileError().has_value());
+        CHECK(ith::removeLogSink(history.sink()));
+        CHECK(session.document().name() == "Room");
+        std::vector<ith::LogEntry> entries;
+        static_cast<void>(history.read(0, entries));
+        const auto opened = std::ranges::find_if(entries, [](const ith::LogEntry& entry) {
+            return entry.message == "Opened level Room (Content/Levels/Room.ithmap)";
+        });
+        REQUIRE(opened != entries.end());
+        CHECK(opened->level == ith::LogLevel::Info);
+        CHECK(std::string_view(opened->category->name()) == "Editor");
+
+        // A file name with dots keeps all but the last extension; a name without one is kept whole.
+        session.document().adopt(ith::Uuid::generate(), "Content/Levels/Room.v2.ithmap");
+        CHECK(session.document().name() == "Room.v2");
+        session.document().adopt(ith::Uuid::generate(), "Content/Levels/Room");
+        CHECK(session.document().name() == "Room");
     }
 }

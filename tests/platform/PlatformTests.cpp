@@ -694,3 +694,30 @@ TEST_CASE("A Window that outlives its Platform only asserts") {
     CHECK(capture.count() == 0);
 }
 #endif
+
+TEST_CASE("localTimeOfDay gives the local time of day, without a Platform") {
+    using namespace std::chrono;
+    // 2026-01-15 12:34:56.789 UTC: no time zone changes its offset in mid-January.
+    const system_clock::time_point noon =
+        sys_days{year{2026} / January / 15} + hours{12} + minutes{34} + seconds{56} + milliseconds{789};
+    const ith::TimeOfDay local = ith::localTimeOfDay(noon);
+    CHECK(local.hour < 24);
+    CHECK(local.minute < 60);
+    // Today's time zones are all whole minutes off UTC, so the seconds are UTC's.
+    CHECK(local.second == 56);
+    // An hour later is an hour later on the clock, at the same minute and second.
+    const ith::TimeOfDay later = ith::localTimeOfDay(noon + hours{1});
+    CHECK(later.hour == (local.hour + 1) % 24);
+    CHECK(later.minute == local.minute);
+    CHECK(later.second == local.second);
+    // Just before 1970, where the time since the epoch is negative: today's time zones are whole
+    // minutes off UTC, so the second is 59.
+    CHECK(ith::localTimeOfDay(sys_days{year{1970} / January / 1} - milliseconds{1}).second == 59);
+    // Times outside the range the operating system converts are clamped into it.
+    for (const system_clock::time_point extreme : {system_clock::time_point::min(), system_clock::time_point::max()}) {
+        const ith::TimeOfDay clamped = ith::localTimeOfDay(extreme);
+        CHECK(clamped.hour < 24);
+        CHECK(clamped.minute < 60);
+        CHECK(clamped.second < 61);
+    }
+}

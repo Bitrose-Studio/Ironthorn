@@ -3,6 +3,7 @@
 #include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/CommandRegistry.h"
 #include "ith/editor_core/EditorLayout.h"
+#include "ith/editor_core/EditorLog.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Keymap.h"
 #include "ith/editor_core/LayoutSession.h"
@@ -16,6 +17,8 @@
 #include "ith/foundation/Assert.h"
 #include "ith/foundation/Log.h"
 #include "ith/foundation/StringUtils.h"
+#include "ith/foundation/Version.h"
+#include "ith/rhi/Capabilities.h"
 
 #include <imgui.h>
 
@@ -303,7 +306,7 @@ void drawWindowMenu(EditorSession& session, EditorShellState& state) {
     LayoutSession& layouts = session.layouts();
     const PanelRegistry& panels = session.panels();
     for (const std::string& instance : panels.instanceIds()) {
-        const std::string label = panels.title(instance) + "###" + instance;
+        const std::string label = panelWindowName(panels, instance);
         if (ImGui::MenuItem(label.c_str(), nullptr, isPanelOpen(layouts.current(), instance))) {
             runMenuCommand(session, "ith.window.open_panel", state, argsWith("panel", instance));
         }
@@ -487,6 +490,24 @@ std::string documentTitle(const EditorSession& session) {
         title += " *";
     }
     return title;
+}
+
+void logEditorStartup(const EditorSession& session, const rhi::Capabilities& capabilities) {
+    ITH_LOG_INFO(Editor, "Ironthorn {} editor", kEngineVersionString);
+    ITH_LOG_INFO(Editor, "Project: {}", session.options().projectDirectory);
+    const rhi::AdapterInfo& adapter = capabilities.adapter;
+    switch (capabilities.backend) {
+        case rhi::Backend::D3D12:
+        case rhi::Backend::Vulkan:
+            ITH_LOG_INFO(Editor, "Rendering with {} on '{}'{}",
+                         capabilities.backend == rhi::Backend::D3D12 ? "Direct3D 12" : "Vulkan", adapter.name,
+                         adapter.software ? " (software)" : "");
+            break;
+        case rhi::Backend::Null:
+            ITH_LOG_INFO(Editor, "Rendering on the null device: nothing is drawn");
+            break;
+    }
+    ITH_LOG_INFO(Editor, "Level: {}", session.document().name());
 }
 
 void runMenuCommand(EditorSession& session, std::string_view id, EditorShellState& state,

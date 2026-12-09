@@ -29,6 +29,15 @@ constexpr std::array<std::pair<std::string_view, const Icon*>, 17> kCommandIcons
     {"ith.file.save_as", &icons::kSaveAll},
 }};
 
+// The icons of the editor's panels.
+constexpr std::array<std::pair<std::string_view, const Icon*>, 5> kPanelIcons{{
+    {"ith.viewport", &icons::kViewport},
+    {"ith.outliner", &icons::kOutliner},
+    {"ith.details", &icons::kDetails},
+    {"ith.content_browser", &icons::kContentBrowser},
+    {"ith.output_log", &icons::kOutputLog},
+}};
+
 } // namespace
 
 std::string iconText(const Icon& icon) {
@@ -55,6 +64,15 @@ std::string iconText(const Icon& icon) {
 const Icon* commandIcon(std::string_view id) noexcept {
     for (const auto& [command, icon] : kCommandIcons) {
         if (command == id) {
+            return icon;
+        }
+    }
+    return nullptr;
+}
+
+const Icon* panelIcon(std::string_view panelId) noexcept {
+    for (const auto& [panel, icon] : kPanelIcons) {
+        if (panel == panelId) {
             return icon;
         }
     }

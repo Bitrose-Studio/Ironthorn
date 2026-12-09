@@ -44,6 +44,10 @@ class EditorSession;
 class Keymap;
 struct Chord;
 
+namespace rhi {
+struct Capabilities;
+} // namespace rhi
+
 // The menus of the main menu bar, in order; File and Edit list the commands of the category of their
 // name, Window the panels and the layout commands.
 inline constexpr std::array<std::string_view, 3> kShellMenus = {"File", "Edit", "Window"};
@@ -113,6 +117,17 @@ struct EditorShellState {
 // The status bar's text for the document: the level's file name, or "Untitled", with " *" when it
 // has unsaved changes.
 [[nodiscard]] std::string documentTitle(const EditorSession& session);
+
+// Logs the editor's start-up summary at Info in the category "Editor" (EditorLog.h); the Output
+// Log shows it when its sink was installed before the call. It lives here, not in editor_core,
+// because it names the RHI device the editor renders with and editor_core doesn't depend on
+// rhi. The lines:
+//   Ironthorn 0.3.0-dev editor
+//   Project: <the session's project directory>
+//   Rendering with Direct3D 12 on 'NVIDIA GeForce RTX 3060'   (Vulkan, or the null device;
+//                                                             " (software)" for a software GPU)
+//   Level: Untitled                                           (EditorDocument::name)
+void logEditorStartup(const EditorSession& session, const rhi::Capabilities& capabilities);
 
 // The commands a shell menu lists, in menu order: the built-in ones as in Unreal's editor, then
 // the rest of the category by id. The Edit menu draws Keep Simulation Changes after them, unless the

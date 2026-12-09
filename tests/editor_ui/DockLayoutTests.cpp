@@ -3,7 +3,8 @@
 // groups, several viewports), rebuilds only when a command changes the layout, a splitter drag read
 // back through ImGui's dirty flag into the session file, a tab closed with the mouse (a middle click or
 // its own close button; a dock node has no window menu or close button) through
-// "ith.window.close_panel", focus for Open Panel, and proportions kept across a display-scale change.
+// "ith.window.close_panel", focus for Open Panel, proportions kept across a display-scale change, and
+// tab titles with the panel's icon in front of the "###" instance id.
 
 #include "ith/editor_ui/DockLayout.h"
 
@@ -11,6 +12,8 @@
 #include "ith/editor_core/EditorLayout.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/LayoutSession.h"
+#include "ith/editor_core/PanelRegistry.h"
+#include "ith/editor_ui/Icons.h"
 #include "ith/file_system/FileSystem.h"
 #include "ith/file_system/Path.h"
 #include "ith/foundation/Uuid.h"
@@ -208,6 +211,31 @@ TEST_SUITE("editor_ui.dock_layout") {
         }
     }
 
+    TEST_CASE("a panel's tab title carries its icon, and the window is known by its instance id alone") {
+        DockFixture fixture;
+        fixture.session->panels().add({.id = "ith.test_other", .displayName = "Other"});
+        const PanelRegistry& panels = fixture.session->panels();
+        CHECK(panelWindowName(panels, "ith.outliner") == iconText(icons::kOutliner) + "  Outliner###ith.outliner");
+        CHECK(panelWindowName(panels, "ith.viewport.2") ==
+              iconText(icons::kViewport) + "  Viewport 2###ith.viewport.2");
+        CHECK(panelWindowName(panels, "ith.output_log") ==
+              iconText(icons::kOutputLog) + "  Output Log###ith.output_log");
+        CHECK(panelWindowName(panels, "ith.test_other") == "Other###ith.test_other"); // a panel without an icon
+
+        const EditorLayout loaded = fixture.load("Unreal", kUnrealShape);
+        fixture.frames(3);
+        fixture.dock->readBack();
+        checkSame(fixture.layouts().current(), loaded);
+        for (const std::string& instance : openPanels(loaded)) {
+            CAPTURE(instance);
+            // ImGui hashes only what follows "###", so the id alone finds the titled window.
+            const ImGuiWindow* window = ImGui::FindWindowByName(("###" + instance).c_str());
+            REQUIRE(window != nullptr);
+            CHECK(std::string_view(window->Name) == panelWindowName(panels, instance));
+            CHECK(window->DockNode != nullptr);
+        }
+    }
+
     TEST_CASE("the dock tree is rebuilt only when a command changes the layout") {
         DockFixture fixture;
         static_cast<void>(fixture.load("Unreal", kUnrealShape));
@@ -321,7 +349,9 @@ TEST_SUITE("editor_ui.dock_layout") {
         CHECK(isPanelOpen(fixture.layouts().current(), "ith.content_browser"));
         // The first tab starts at the node's left edge, and its own close button sits at its right end.
         const float tabStart = style.WindowBorderSize + style.FramePadding.x;
-        const float tabWidth = ImGui::CalcTextSize("Output Log").x + 2.0f * style.FramePadding.x +
+        // The tab shows the window name up to "###": the panel's icon and its title.
+        const std::string title = panelWindowName(fixture.session->panels(), "ith.output_log");
+        const float tabWidth = ImGui::CalcTextSize(title.c_str(), nullptr, true).x + 2.0f * style.FramePadding.x +
                                style.ItemInnerSpacing.x + ImGui::GetFontSize();
         click(tabStart + tabWidth - style.FramePadding.x - 0.5f * ImGui::GetFontSize());
         CHECK_FALSE(isPanelOpen(fixture.layouts().current(), "ith.output_log"));

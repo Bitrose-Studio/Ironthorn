@@ -1,6 +1,6 @@
 // The Output Log panel: records taken from the ring buffer once each, the level filter, the search,
-// Clear, records the buffer overwrote counted as missed, and the panel drawn docked on the null
-// device.
+// Clear, records the buffer overwrote counted as missed, each record's time, and the panel drawn
+// docked on the null device.
 
 #include "ith/editor_ui/OutputLog.h"
 
@@ -13,6 +13,8 @@
 #include <doctest/doctest.h>
 #include <imgui.h>
 
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -106,5 +108,39 @@ TEST_SUITE("editor_ui.output_log") {
         }
         CHECK(log.visible().size() == 64);
         CHECK(fixture.ui->renderStats().draws > 0);
+    }
+
+    TEST_CASE("each record shows the time it was made, HH:MM:SS in the user's time zone") {
+        using namespace std::chrono;
+        // 2026-01-15 09:05:07 UTC; today's time zones are whole minutes off UTC, so the seconds are UTC's.
+        const system_clock::time_point made = sys_days{year{2026} / January / 15} + hours{9} + minutes{5} + seconds{7};
+        const std::string time = outputLogTime(made);
+        REQUIRE(time.size() == 8);
+        CHECK(time[2] == ':');
+        CHECK(time[5] == ':');
+        CHECK(time.substr(6) == "07");
+        CHECK(std::ranges::all_of(time, [](char c) { return c == ':' || (c >= '0' && c <= '9'); }));
+        CHECK(std::stoi(time.substr(0, 2)) < 24);
+        CHECK(std::stoi(time.substr(3, 2)) < 60);
+        CHECK(outputLogTime(made + hours{1}).substr(3) == time.substr(3));
+
+        UiFixture fixture;
+        LogRingBuffer buffer(8);
+        OutputLog log(buffer, fixture.ui->theme());
+        buffer.write({.level = LogLevel::Warning,
+                      .category = &g_render,
+                      .message = "Device lost",
+                      .file = __FILE__,
+                      .line = __LINE__,
+                      .time = made});
+        const std::string text = drawnText(fixture, [&log] {
+            ImGui::SetNextWindowSize({600.0f, 300.0f});
+            ImGui::Begin("Output Log###ith.output_log");
+            log.draw();
+            ImGui::End();
+        });
+        const std::size_t stamp = text.find("[" + time + "]");
+        REQUIRE(stamp != std::string::npos);
+        CHECK(text.find("Render: Warning: Device lost", stamp) != std::string::npos);
     }
 }

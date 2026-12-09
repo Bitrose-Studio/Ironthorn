@@ -276,7 +276,10 @@ caller, so registering or importing the same RHI texture again must start from t
   Lucide's icons are, so the text fonts leave that area out (`GlyphExcludeRanges`) and the icons
   show. Panels name icons only through `Icons.h`, never by codepoint, because
   Lucide moves codepoints between releases; a test checks every entry against the pinned
-  `codepoints.json`. `commandIcon(id)` gives the icon a menu shows for a command.
+  `codepoints.json`. `commandIcon(id)` gives the icon a menu shows for a command, and
+  `panelIcon(id)` the icon of a panel (by panel id, not instance id) on its tab and in the Window
+  menu: Viewport `monitor`, Outliner `list-tree`, Details `sliders-horizontal`, Content Browser
+  `folder-tree`, Output Log `scroll-text`.
 
 The build copies the font files and their licences (`Inter-LICENSE.txt`, `JetBrainsMono-OFL.txt`,
 `Lucide-LICENSE.txt`) to `fonts/` next to the executables ([third-party code](third-party.md)).
@@ -326,13 +329,18 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   its tooltip, while `ith.entity.create` can't run: while playing, during an interaction or while a
   level is being opened. `EditorShellState::place` tells tests whether it was enabled and where its
   button and items were;
-- the **Window** menu: the panels (checked when open; choosing one opens or focuses it) and Load
-  Layout, Save Layout As (a dialog for the name that asks before overwriting), Set as Default,
-  Delete Layout and Reset Layout ([ADR-0040](../decisions/0040-editor-docking-panels-and-layouts.md));
+- the **Window** menu: the panels with their icons (checked when open; choosing one opens or
+  focuses it) and Load Layout, Save Layout As (a dialog for the name that asks before overwriting),
+  Set as Default, Delete Layout and Reset Layout
+  ([ADR-0040](../decisions/0040-editor-docking-panels-and-layouts.md));
 - the **dock space** over the rest of the window, where `ith::DockLayout` (`DockLayout.cpp`) builds
   the layout session's current layout with DockBuilder, draws every open panel and reads what the
   user arranges back into the layout session. A dock node's tab bar has no window menu button and
-  no button that closes all its tabs; each tab has its own close button, which runs Close Panel;
+  no button that closes all its tabs; each tab has its own close button, which runs Close Panel.
+  A tab shows the panel's icon before its title: the window is named
+  `panelWindowName(panels, instance)`, `"<icon>  <title>###<instance id>"`. ImGui hashes only
+  what follows `###`, so the window's id, the read-back (ADR-0040 rule 11) and the layout files
+  depend on the instance id alone;
 - the **status bar**: the **Content Drawer** button, which runs `ith.content.toggle_drawer` on the
   press (a release would first close the open drawer as a click outside it), with the keymap's chord
   in its tooltip; the level's file name or "Untitled", with " *" for unsaved changes; while a play
@@ -365,8 +373,14 @@ A change a panel can't make (a refused command) goes to the log, in the category
 
 `OutlinerPanel` draws `OutlinerModel`:
 
-- a search box;
-- the entities as a tree with a list clipper, so only the visible rows are drawn;
+- a search box; while it holds text, a clear button (x) beside it empties it;
+- the level's row: the map icon and the level's name (`EditorDocument::name()`: its file name
+  without the extension, or "Untitled"). It only names the level: it doesn't select, rename, drag
+  or take drops;
+- below it, one level deeper, the entities as a tree with a list clipper, so only the visible rows
+  are drawn, each with an icon (`outlinerIcon`): the shape of its `ShapeRenderer` (cube `box`,
+  sphere `circle`, plane `square`, cylinder `cylinder`), else `axis-3d`. The icon is read from the
+  world as the row is drawn, so a changed shape shows without rebuilding the rows;
 - an Enabled check box per row.
 
 Like Details, the rows have no header row.
@@ -385,6 +399,24 @@ matches are dimmed.
 F2 reaches the Outliner through the rename command's prompt: the keymap and the Edit menu
 *invoke* `ith.edit.rename`, and `registerOutliner` makes the prompt start renaming the primary
 selection.
+
+### Output Log
+
+`OutputLog` reads the log through a `LogRingBuffer` sink (ADR-0007) and shows the records oldest
+first, each after the time it was made, dimmed (`[14:05:09]`: `outputLogTime`, 24-hour, in the
+user's time zone through the platform layer's `localTimeOfDay`), then `Category: Level: message`,
+warnings and errors in the theme's colours. A level filter, a search (category and message,
+without case) and Clear sit above the records; the view follows the newest record while it is at
+the bottom.
+
+The editor installs the sink early, before it creates the session and the device. Records logged
+after that appear in the panel: the configuration and keymap warnings (the editor application
+logs its warnings in the category `Editor` of `EditorLog.h`; the built-in stderr sink still
+prints them), then, once the device exists, the start-up summary of `logEditorStartup` (category
+`Editor`): the engine version, the project directory, the backend and GPU it renders with
+("(software)" for WARP or lavapipe, or the null device), and the level (`Level: Untitled`).
+Opening a level logs "Opened level <name> (<path>)". Anything logged before the sink is installed
+goes to stderr only.
 
 ### Details
 
@@ -982,12 +1014,18 @@ second close discards them, until the Save / Don't Save / Cancel dialog exists. 
 session is stopped first, at every close request and at exit, and the `Input` is unbound from the
 session before it goes.
 
+The Output Log's sink is installed before the session and the device are created; the warnings of
+the configuration, the keymap, the content scan and the session go through the log (category
+`Editor`, also written to stderr), and once the device exists `logEditorStartup` logs the start-up
+summary (see [Output Log](#output-log)). The version, project and adapter are no longer printed
+to stdout.
+
 Play In Editor in the loop ([Play In Editor](#play-in-editor), ADR-0053 decisions 8 and 19): the
 Play In Editor consumer is added after the UI's, on top, and the spectator on the `Game` layer;
 `EditorSession::setPlayInput` binds the window, so Play captures the mouse on a click into the play
 viewport. After input routing and the spectator's `update`, a running, unpaused session ticks once
 with `Input::frameTimeNs()`, before the UI frame, and asks for a frame; a minimized window (no
-pixels) calls no tick. The keymap's warnings, `editor.keymap.unknown_command` included, are printed:
+pixels) calls no tick. The keymap's warnings, `editor.keymap.unknown_command` included, are logged as warnings:
 every bound command exists now.
 
 `--automation <script>` runs an `ith.automation_script` ([editor core](editor-core.md#automation))
@@ -1009,7 +1047,11 @@ and 1 when it failed.
   and the fonts; Details' axis bars (one per field, in axis order, each starting its field) and its
   Add Component label; the shell's menus, chords, status and which button is primary; the Place
   menu adding each shape in front of the camera as one undo entry, and disabled while playing; the
-  icons
+  start-up summary's lines through the log; the Outliner's level row (Untitled, then the level's
+  name; a click on it changes nothing), its row icons (each shape, the entity icon, a changed shape
+  without a rebuild) and its search's clear button; the Output Log's time per record; tab titles
+  with the panel's icon, the windows found by their instance id alone and read back unchanged; the
+  icons and the panels' icons
   against `codepoints.json`; the shader source; the
   idle policy; the Viewport panel (`ViewportPanelTests.cpp`: registration and the default layout's
   central stack, the colour target and its user texture following the image's size at framebuffer
@@ -1057,10 +1099,11 @@ and 1 when it failed.
   drawing the toolbar, the chip and the play viewport, and stops it at exit.
   Never on a desktop. Not in Release, where the editor isn't built.
 - `editor_ui_gpu` (label `gpu`, built with the shader compiler): a golden screenshot of the
-  shell in the Default layout (menu bar; the main toolbar with Place, Play and Simulate; the Outliner
-  above Details on the right and the Output Log
-  under the empty central area, all of an untitled level; the status bar with its Content Drawer
-  button), 1280 x 720 at display scale 1, with a fixed time step and no caret blink, on WARP
+  shell in the Default layout (menu bar; the main toolbar with Place, Play and Simulate; the Outliner,
+  with its "Untitled" level row, above Details on the right and the Output Log under the empty
+  central area, all of an untitled level, each tab with its panel's icon; the status bar with its
+  Content Drawer button), 1280 x 720 at display scale 1, with a fixed time step and no caret
+  blink, on WARP
   (`golden/shell_d3d12.ppm`) and on lavapipe (`golden/shell_vulkan.ppm`), the UI shader compiled
   at run time. A pixel differs when a channel differs by more than 8 of 255, and the shot fails
   when more than 0.5% of the pixels differ; the rendered image is then written next to the test

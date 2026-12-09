@@ -65,6 +65,10 @@ public:
     // the project directory); empty for an untitled level.
     [[nodiscard]] const std::string& path() const noexcept { return m_path; }
 
+    // The level's name, as the Outliner's level row and the log show it: its file name without the
+    // extension ("Main" for "Content/Levels/Main.ithmap"), or "Untitled" for an untitled level.
+    [[nodiscard]] std::string name() const;
+
     // True when the level has changes that are not saved.
     [[nodiscard]] bool dirty() const noexcept { return m_history.dirty(); }
 

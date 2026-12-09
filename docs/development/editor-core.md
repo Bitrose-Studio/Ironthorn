@@ -861,7 +861,9 @@ Shift-click range.
 
 `OutlinerModel` shows the editor world in Outliner order: the roots in the World's order, each
 followed by its children in their order (ADR-0031 rule 5). A row's label is the entity's
-`EditorLabel`, or its stable id. The rows are rebuilt on a `structure` or `document` change, and
+`EditorLabel`, or its stable id; each entry also keeps its `Entity` handle, so the panel reads the
+entity's components while drawing (its row icon) without a rebuild. The rows are rebuilt on a
+`structure` or `document` change, and
 the tree's selected keys follow the `Selection` on a `selection` change. Selecting an entity also
 expands its ancestors.
 
@@ -1190,7 +1192,12 @@ that side.
   known level made outside the editor), the document takes it. The viewport cameras stay as they
   are and are kept under the resulting id when the level closes.
 - **Open** reads the file on the background lane and loads it on the main thread, all or
-  nothing; until then the document is busy. A failed read or load keeps the open level.
+  nothing; until then the document is busy. A failed read or load keeps the open level. A level
+  that opened is logged at Info in the category `Editor` ("Opened level Main
+  (Content/Levels/Main.ithmap)").
+- **The level's name** (`EditorDocument::name()`) is its file name without the extension
+  (`Main` for `Content/Levels/Main.ithmap`), or "Untitled"; the Outliner's level row and the log
+  show it.
 - **New** and **Open** on a dirty level fail with `editor.document.unsaved_changes` unless the
   arguments say `"unsaved": "save"` (saved first, waiting for the write) or `"discard"`. The UI
   asks Save / Don't Save / Cancel and runs the command again with the answer. Both clear the

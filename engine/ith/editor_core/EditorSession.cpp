@@ -6,6 +6,7 @@
 #include "ith/editor_core/CommandArgs.h"
 #include "ith/editor_core/ContentPaths.h"
 #include "ith/editor_core/EditorLayout.h"
+#include "ith/editor_core/EditorLog.h"
 #include "ith/file_system/FileSystem.h"
 #include "ith/file_system/Path.h"
 #include "ith/foundation/Assert.h"
@@ -422,6 +423,7 @@ void EditorSession::finish() {
     saveViewports();
     m_document.adopt(loaded->id, operation->path);
     m_viewports.restoreLevel(loaded->id);
+    ITH_LOG_INFO(Editor, "Opened level {} ({})", m_document.name(), operation->path);
 }
 
 void EditorSession::showSavedLevel(const std::string& fullPath) {

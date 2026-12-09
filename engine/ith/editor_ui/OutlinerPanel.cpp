@@ -1,5 +1,6 @@
 #include "ith/editor_ui/OutlinerPanel.h"
 
+#include "ith/ecs/World.h"
 #include "ith/editor_core/AddShape.h"
 #include "ith/editor_core/CommandRegistry.h"
 #include "ith/editor_core/EditorSession.h"
@@ -8,6 +9,7 @@
 #include "ith/editor_core/Viewports.h"
 #include "ith/editor_ui/Icons.h"
 #include "ith/foundation/Log.h"
+#include "ith/shapes/ShapeRenderer.h"
 
 #include <imgui.h>
 
@@ -77,6 +79,24 @@ void drawDropMarker(DropZone zone) {
 
 } // namespace
 
+const Icon& outlinerIcon(const World& world, Entity entity) {
+    const auto* renderer = world.get<const ShapeRenderer>(entity);
+    if (renderer == nullptr) {
+        return icons::kEntity;
+    }
+    switch (renderer->shape) {
+        case Shape::Cube:
+            return icons::kBox;
+        case Shape::Sphere:
+            return icons::kSphere;
+        case Shape::Plane:
+            return icons::kPlane;
+        case Shape::Cylinder:
+            return icons::kCylinder;
+    }
+    return icons::kEntity;
+}
+
 OutlinerPanel::OutlinerPanel(EditorSession& session) : m_session(&session), m_model(session) {}
 
 std::optional<UiRect> OutlinerPanel::rowRect(const Uuid& id) const {
@@ -89,18 +109,12 @@ void OutlinerPanel::draw() {
     m_rows.clear();
     m_spawnedRows.clear();
     m_empty.reset();
+    m_levelRow.reset();
     if (m_session->play() != nullptr) {
         ImGui::TextDisabled("%.*s", static_cast<int>(kOutlinerPlayNote.size()), kOutlinerPlayNote.data());
     }
 
-    std::array<char, 256> search{};
-    m_search.copy(search.data(), search.size() - 1);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    const std::string hint = iconText(icons::kSearch) + "  Search";
-    if (ImGui::InputTextWithHint("##search", hint.c_str(), search.data(), search.size())) {
-        m_search = search.data();
-        m_model.setFilter(m_search);
-    }
+    drawSearch();
     if (!ImGui::GetDragDropPayload()) {
         m_dragged.clear();
     }
@@ -112,6 +126,7 @@ void OutlinerPanel::draw() {
         if (ImGui::BeginTable("##outliner", 2, kTable)) {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("##enabled", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+            drawLevelRow();
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(m_model.tree().rows().size()));
             while (clipper.Step()) {
@@ -147,6 +162,42 @@ void OutlinerPanel::draw() {
         drawContextMenu();
     }
     ImGui::EndChild();
+}
+
+void OutlinerPanel::drawSearch() {
+    // The clear button takes room beside the field only while there is something to clear.
+    const bool clearable = !m_search.empty();
+    const float clearWidth = ImGui::GetFrameHeight();
+    std::array<char, 256> search{};
+    m_search.copy(search.data(), search.size() - 1);
+    ImGui::SetNextItemWidth(clearable ? -(clearWidth + ImGui::GetStyle().ItemSpacing.x) : -FLT_MIN);
+    const std::string hint = iconText(icons::kSearch) + "  Search";
+    if (ImGui::InputTextWithHint("##search", hint.c_str(), search.data(), search.size())) {
+        m_search = search.data();
+        m_model.setFilter(m_search);
+    }
+    m_searchField = rectOfItem();
+    m_clearSearch.reset();
+    if (!clearable) {
+        return;
+    }
+    ImGui::SameLine();
+    const std::string clear = iconText(icons::kClose) + "##clear_search";
+    if (ImGui::Button(clear.c_str(), ImVec2(clearWidth, 0.0f))) {
+        m_search.clear();
+        m_model.setFilter({});
+    }
+    m_clearSearch = rectOfItem();
+    ImGui::SetItemTooltip("Clear the search");
+}
+
+void OutlinerPanel::drawLevelRow() {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    const std::string label = iconText(icons::kMap) + "  " + m_session->document().name();
+    ImGui::TextUnformatted(label.c_str());
+    m_levelRow = rectOfItem();
 }
 
 void OutlinerPanel::drawContextMenu() {
@@ -202,7 +253,8 @@ void OutlinerPanel::drawRow(std::size_t rowIndex) {
     if (dim) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + static_cast<float>(row.depth) * ImGui::GetStyle().IndentSpacing);
+    // One level deeper than the level's row.
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + static_cast<float>(row.depth + 1) * ImGui::GetStyle().IndentSpacing);
     // While playing, rows select but neither rename nor move: the structure is read-only.
     const bool playing = m_session->play() != nullptr;
     if (m_model.renaming() == entry.id) {
@@ -247,8 +299,12 @@ void OutlinerPanel::drawNode(const TreeRow& row, const OutlinerEntry& entry) {
     if (row.hasChildren) {
         ImGui::SetNextItemOpen(row.expanded);
     }
+    // The handle is of the world the rows were built from: update() rebuilds them when Play or Stop
+    // switches the active world. A command run during this draw can despawn the entity; its stale
+    // handle then gives the entity icon until the next frame's rebuild.
+    const std::string label = iconText(outlinerIcon(m_session->active().world, entry.entity)) + "  " + entry.label;
     pushSelectableStyle(selected);
-    const bool open = ImGui::TreeNodeEx("##node", flags, "%s", entry.label.c_str());
+    const bool open = ImGui::TreeNodeEx("##node", flags, "%s", label.c_str());
     popSelectableStyle();
     if (entry.spawned) {
         m_spawnedRows.push_back(rectOfItem());

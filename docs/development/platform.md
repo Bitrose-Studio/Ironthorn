@@ -166,6 +166,18 @@ and 25); games use their own UI.
     If that ever matters, the remedy is storage per request, with a request id passed to SDL as
     the callback's userdata.
 
+## Local time of day
+
+`ith::localTimeOfDay(time)` gives the hour, minute and second of a `std::chrono::system_clock`
+time in the user's time zone, daylight saving time included, as the operating system converts it
+(SDL's `SDL_TimeToDateTime`), or in UTC when it can't. It needs no `Platform` and may be called
+from any thread. The editor's Output Log stamps its lines with it. Times outside 64-bit
+nanoseconds since 1970 (about 1677 to 2262) are clamped to that range. On Linux, glibc reads the
+time zone once per process, so a change of the system's time zone shows after a restart; Windows
+picks it up at once. The standard library's time zones are not used: they report failures by
+throwing, which the engine is built without
+([ADR-0001](../decisions/0001-cpp-language-and-safety-rules.md)).
+
 ## Video drivers
 
 `PlatformDesc::videoDriver` picks the driver: `windows`, `wayland`, `x11` or `offscreen`. Empty

@@ -19,9 +19,9 @@
 // - Reading back: the dock tree becomes a layout handed to LayoutSession::observe() when ImGui
 //   marks its settings dirty (a drag, a dock, a resize; ImGui debounces it), on the frame after a
 //   rebuild, before every layout command (the session's read-back hook) and on readBack().
-// - Panels: every open panel instance gets a window "<title>###<instance id>" whose content is its
-//   PanelDesc::draw; its tab's close button runs "ith.window.close_panel", and Open Panel's focus
-//   requests focus it.
+// - Panels: every open panel instance gets a window "<icon>  <title>###<instance id>"
+//   (panelWindowName) whose content is its PanelDesc::draw; its tab's close button runs
+//   "ith.window.close_panel", and Open Panel's focus requests focus it.
 // - A display-scale change (displayScaleChanged) reads back and rebuilds, so proportions survive
 //   the theme's new sizes.
 //
@@ -29,14 +29,23 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ith {
 
 class EditorSession;
+class PanelRegistry;
 
 // The stable ImGui id name of the editor's dock space.
 inline constexpr const char* kDockSpaceName = "ith.dockspace";
+
+// The ImGui window name of the panel instance `instance` (ADR-0029 rule 15, ADR-0040 rule 2): its
+// panel's icon (panelIcon) and two spaces when it has one, its title, then "###" and the instance
+// id, so ImGui and the layout read-back know the window by the instance id alone:
+// "<icon>  Viewport 1###ith.viewport.1". Precondition: `instance` resolves in `panels` (asserted by
+// PanelRegistry::title).
+[[nodiscard]] std::string panelWindowName(const PanelRegistry& panels, std::string_view instance);
 
 class DockLayout {
 public:
