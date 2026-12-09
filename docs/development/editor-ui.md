@@ -331,7 +331,8 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   Delete Layout and Reset Layout ([ADR-0040](../decisions/0040-editor-docking-panels-and-layouts.md));
 - the **dock space** over the rest of the window, where `ith::DockLayout` (`DockLayout.cpp`) builds
   the layout session's current layout with DockBuilder, draws every open panel and reads what the
-  user arranges back into the layout session;
+  user arranges back into the layout session. A dock node's tab bar has no window menu button and
+  no button that closes all its tabs; each tab has its own close button, which runs Close Panel;
 - the **status bar**: the **Content Drawer** button, which runs `ith.content.toggle_drawer` on the
   press (a release would first close the open drawer as a click outside it), with the keymap's chord
   in its tooltip; the level's file name or "Untitled", with " *" for unsaved changes; while a play

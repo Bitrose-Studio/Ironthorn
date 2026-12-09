@@ -270,6 +270,15 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
     ImGui::DockSpace(m_dockSpace, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
     ImGui::End();
 
+    // A dock node that holds a panel shows neither the window menu button at the left of its tab
+    // bar nor the close button at the right that closes every tab at once: tabs are chosen and
+    // closed one by one on the tab itself, which keeps the tab bar clean. Each tab keeps its own
+    // close button, which runs Close Panel. Both flags come from imgui_internal.h and
+    // DockNodeFlagsOverrideSet is marked experimental, so an ImGui update must check them again.
+    ImGuiWindowClass panelClass;
+    // NOLINTNEXTLINE(bugprone-signed-bitwise): ImGui's flags are int enums
+    panelClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
+
     // The panels the layout holds open.
     const PanelRegistry& panels = m_session->panels();
     std::vector<std::string> closed;
@@ -280,6 +289,7 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
         }
         bool keepOpen = true;
         const std::string name = windowName(panels, instance);
+        ImGui::SetNextWindowClass(&panelClass);
         if (ImGui::Begin(name.c_str(), &keepOpen) && resolved->panel->draw) {
             resolved->panel->draw(instance);
         }

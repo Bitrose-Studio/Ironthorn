@@ -1,7 +1,8 @@
 // Docking (ADR-0040 rules 10 to 13), headless on the RHI's null device: layouts applied to ImGui's
 // dock tree and read back unchanged (splits, the central stack, tabs and active tabs, floating
 // groups, several viewports), rebuilds only when a command changes the layout, a splitter drag read
-// back through ImGui's dirty flag into the session file, a tab closed with the mouse through
+// back through ImGui's dirty flag into the session file, a tab closed with the mouse (a middle click or
+// its own close button; a dock node has no window menu or close button) through
 // "ith.window.close_panel", focus for Open Panel, and proportions kept across a display-scale change.
 
 #include "ith/editor_ui/DockLayout.h"
@@ -280,8 +281,9 @@ TEST_SUITE("editor_ui.dock_layout") {
             "second": {"tabs": ["ith.output_log", "ith.content_browser"], "active": "ith.output_log"}}})"));
         fixture.frames(3);
         // A middle click on a docked tab closes it, as its close button does. The bottom node's tab
-        // bar starts at 70% of the height; its first tab follows the node's window menu button.
-        const float x = 3.0f * ImGui::GetFrameHeight();
+        // bar starts at 70% of the height, and its first tab at the node's left edge: the node has no
+        // window menu button.
+        const float x = 2.0f * ImGui::GetFrameHeight();
         const float y = 0.7f * static_cast<float>(kHeight) + 0.5f * ImGui::GetFrameHeight() + 2.0f;
         fixture.ui.events({{.type = EventType::MouseMoved, .x = x, .y = y}});
         fixture.frames(2);
@@ -293,6 +295,37 @@ TEST_SUITE("editor_ui.dock_layout") {
         CHECK_FALSE(isPanelOpen(fixture.layouts().current(), "ith.output_log"));
         CHECK(isPanelOpen(fixture.layouts().current(), "ith.content_browser"));
         CHECK(fixture.session->commands().find("ith.window.close_panel") != nullptr);
+    }
+
+    TEST_CASE("a tab's own close button runs Close Panel, and the dock node has no close button") {
+        DockFixture fixture;
+        static_cast<void>(fixture.load("Bottom", R"({"root": {"split": "top_bottom", "ratio": 0.7,
+            "first": {"tabs": ["ith.viewport.1"], "central": true},
+            "second": {"tabs": ["ith.output_log", "ith.content_browser"], "active": "ith.output_log"}}})"));
+        fixture.frames(3);
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float y = 0.7f * static_cast<float>(kHeight) + 0.5f * ImGui::GetFrameHeight() + 2.0f;
+        const auto click = [&fixture, y](float x) {
+            fixture.ui.events({{.type = EventType::MouseMoved, .x = x, .y = y}});
+            fixture.frames(2);
+            fixture.ui.events(
+                {{.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left, .clicks = 1, .x = x, .y = y}});
+            fixture.frames(1);
+            fixture.ui.events({{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left, .x = x, .y = y}});
+            fixture.frames(3);
+        };
+        // A click where a dock node's close button would be, at the right end of its tab bar, closes
+        // nothing: the node has none.
+        click(static_cast<float>(kWidth) - style.FramePadding.x - 0.5f * ImGui::GetFontSize());
+        CHECK(isPanelOpen(fixture.layouts().current(), "ith.output_log"));
+        CHECK(isPanelOpen(fixture.layouts().current(), "ith.content_browser"));
+        // The first tab starts at the node's left edge, and its own close button sits at its right end.
+        const float tabStart = style.WindowBorderSize + style.FramePadding.x;
+        const float tabWidth = ImGui::CalcTextSize("Output Log").x + 2.0f * style.FramePadding.x +
+                               style.ItemInnerSpacing.x + ImGui::GetFontSize();
+        click(tabStart + tabWidth - style.FramePadding.x - 0.5f * ImGui::GetFontSize());
+        CHECK_FALSE(isPanelOpen(fixture.layouts().current(), "ith.output_log"));
+        CHECK(isPanelOpen(fixture.layouts().current(), "ith.content_browser"));
     }
 
     TEST_CASE("a display-scale change keeps the proportions") {
