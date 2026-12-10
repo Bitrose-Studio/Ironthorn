@@ -6,6 +6,7 @@
 #include "ith/editor_ui/Icons.h"
 #include "ith/foundation/Log.h"
 #include "ith/foundation/StringUtils.h"
+#include "ith/math/Transform.h"
 #include "ith/reflection/OwnedValue.h"
 #include "ith/reflection/TypeOf.h"
 
@@ -154,6 +155,13 @@ bool isElementOfVector(const DetailsRow& row) {
            row.path.withoutLastStep().leafType().kind == TypeKind::DynamicArray;
 }
 
+// The scale field of a Transform: the rows with a scale lock.
+bool isScaleRow(const DetailsRow& row) {
+    return row.kind == DetailsRowKind::Property && row.type != nullptr && row.type->id == typeOf<Vec3>().id &&
+           row.field != nullptr && row.field->name == "scale" && !row.path.steps().empty() &&
+           row.path.withoutLastStep().leafType().id == typeOf<Transform>().id;
+}
+
 } // namespace
 
 DetailsPanel::DetailsPanel(EditorSession& session, const ThemeTokens& theme)
@@ -167,6 +175,62 @@ std::optional<UiRect> DetailsPanel::valueRect(std::string_view key) const {
 std::optional<std::array<DetailsPanel::AxisTag, 3>> DetailsPanel::axisTags(std::string_view key) const {
     const auto found = m_axisTags.find(std::string(key));
     return found != m_axisTags.end() ? std::optional<std::array<AxisTag, 3>>(found->second) : std::nullopt;
+}
+
+std::optional<UiRect> DetailsPanel::scaleLockRect(std::string_view key) const {
+    const auto found = m_scaleLocks.find(std::string(key));
+    return found != m_scaleLocks.end() ? std::optional<UiRect>(found->second) : std::nullopt;
+}
+
+void DetailsPanel::drawScaleLock(const std::string& key, bool readOnly) {
+    // The look of this frame: a click below changes the state for the next one.
+    const bool locked = m_scaleLocked;
+    const std::string label = iconText(locked ? icons::kLock : icons::kUnlock) + "##scale_lock";
+    const float width = ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SameLine();
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - width;
+    if (right > ImGui::GetCursorPosX()) {
+        ImGui::SetCursorPosX(right);
+    }
+    ImGui::BeginDisabled(readOnly);
+    if (locked) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    }
+    if (ImGui::SmallButton(label.c_str())) {
+        m_scaleLocked = !m_scaleLocked;
+    }
+    if (locked) {
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", m_scaleLocked ? "Scale locked: editing one axis scales the others by the same factor"
+                                              : "Lock the scale's proportions");
+    m_scaleLocks[key] = rectOfItem();
+}
+
+void DetailsPanel::lockScale(const std::string& key, const Vec3& before, Vec3& edited, const EditEvents& events) {
+    if (events.activated) {
+        m_scaleKey = key;
+        m_scaleStart = before;
+    }
+    if (events.changed) {
+        // ImGui changes one field per frame; the others still hold `before`.
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto index = static_cast<Vec3::length_type>(axis);
+            // A NaN that stays NaN is no change (NaN != NaN).
+            const float was = before[index];
+            const float now = edited[index];
+            if (!(now == was) && !(std::isnan(now) && std::isnan(was))) {
+                // A drag scales from where it began; a typed number from the value it replaces.
+                edited = lockedScale(m_scaleKey == key ? m_scaleStart : before, axis, edited[index]);
+                break;
+            }
+        }
+    }
+    // Ended, also when its release wasn't seen (the panel closed during the drag).
+    if (m_scaleKey == key && !ImGui::IsItemActive()) {
+        m_scaleKey.clear();
+    }
 }
 
 // ImGui's own markers (ImGuiSliderFlags_ColorMarkers) are not used: their colours are hard-coded
@@ -210,6 +274,7 @@ void DetailsPanel::draw() {
     m_model.update();
     m_values.clear();
     m_axisTags.clear();
+    m_scaleLocks.clear();
     if (m_session->play() != nullptr) {
         ImGui::TextDisabled("%.*s", static_cast<int>(kDetailsPlayNote.size()), kDetailsPlayNote.data());
     }
@@ -362,6 +427,9 @@ void DetailsPanel::drawRow(std::size_t index) {
     }
     if (!row.tooltip.empty()) {
         ImGui::SetItemTooltip("%s", row.tooltip.c_str());
+    }
+    if (isScaleRow(row)) {
+        drawScaleLock(row.key, row.readOnly);
     }
 
     ImGui::TableSetColumnIndex(1);
@@ -561,8 +629,14 @@ DetailsPanel::EditEvents DetailsPanel::drawEditor(const DetailsRow& row, const T
         return drawRotation(row, *static_cast<Quat*>(value), mixed);
     }
     if (isVectorType(type)) {
+        // The lock applies to the scale row's own editor, not to an optional's inner one.
+        const bool locked = m_scaleLocked && isScaleRow(row) && type.id == row.type->id;
+        const Vec3 before = locked ? *static_cast<const Vec3*>(value) : Vec3{};
         const EditEvents events = dragEvents(
             dragNumbers(type.fields.front().type(), value, static_cast<int>(type.fields.size()), row.field, mixed));
+        if (locked) {
+            lockScale(row.key, before, *static_cast<Vec3*>(value), events);
+        }
         if (type.id == typeOf<Vec3>().id || type.id == typeOf<DVec3>().id) {
             drawAxisTags(row.key);
         }

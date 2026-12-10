@@ -16,6 +16,7 @@
 #include "ith/reflection/PropertyPath.h"
 #include "ith/reflection/TypeOf.h"
 
+#include "AssertCapture.h"
 #include "EditorCoreComponents.h"
 #include "EditorTestSupport.h"
 
@@ -617,6 +618,40 @@ TEST_SUITE("editor_core.view_models") {
         CHECK(ith::displayNameOf("LocalTransform") == "Local Transform");
         CHECK(ith::displayNameOf("x") == "X");
         CHECK(ith::displayNameOf("HTTPServer") == "HTTP Server");
+    }
+
+    TEST_CASE("the scale lock scales the other axes by the edited axis's factor, and only that axis from zero") {
+        // Uniform and non-uniform scales keep their proportions, from any axis.
+        CHECK(ith::lockedScale(ith::Vec3(1.0f), 0, 2.0f) == ith::Vec3(2.0f));
+        CHECK(ith::lockedScale(ith::Vec3(1.0f, 2.0f, 4.0f), 0, 3.0f) == ith::Vec3(3.0f, 6.0f, 12.0f));
+        CHECK(ith::lockedScale(ith::Vec3(1.0f, 2.0f, 4.0f), 2, 2.0f) == ith::Vec3(0.5f, 1.0f, 2.0f));
+        CHECK(ith::lockedScale(ith::Vec3(2.0f, -1.0f, 4.0f), 1, 3.0f) == ith::Vec3(-6.0f, 3.0f, -12.0f));
+        // The edited axis is exactly the value, whatever the rounding of the factor.
+        CHECK(ith::lockedScale(ith::Vec3(3.0f, 7.0f, 11.0f), 1, 0.1f).y == 0.1f);
+        // To zero: every axis follows; from that zero start, the next edit has no factor.
+        CHECK(ith::lockedScale(ith::Vec3(1.0f, 2.0f, 4.0f), 0, 0.0f) == ith::Vec3(0.0f));
+        // Zero guard: an axis that starts at zero gives no factor, so only it changes, with no
+        // infinity or NaN in the others.
+        CHECK(ith::lockedScale(ith::Vec3(0.0f, 1.0f, 2.0f), 0, 5.0f) == ith::Vec3(5.0f, 1.0f, 2.0f));
+        CHECK(ith::lockedScale(ith::Vec3(0.0f), 2, 1.0f) == ith::Vec3(0.0f, 0.0f, 1.0f));
+        CHECK(ith::lockedScale(ith::Vec3(-0.0f, 1.0f, 1.0f), 0, 2.0f) == ith::Vec3(2.0f, 1.0f, 1.0f));
+        // A start so small the factor overflows counts as zero.
+        const ith::Vec3 tiny = ith::lockedScale(ith::Vec3(1e-40f, 1.0f, 1.0f), 0, 1e30f);
+        CHECK(tiny == ith::Vec3(1e30f, 1.0f, 1.0f));
+        // A finite factor that would overflow another axis changes only the edited one.
+        CHECK(ith::lockedScale(ith::Vec3(1.0f, 1000.0f, 1.0f), 0, 1e36f) == ith::Vec3(1e36f, 1000.0f, 1.0f));
+        // Another axis at zero stays at zero.
+        CHECK(ith::lockedScale(ith::Vec3(2.0f, 0.0f, 1.0f), 0, 4.0f) == ith::Vec3(4.0f, 0.0f, 2.0f));
+
+        // An axis out of range is a programmer error: asserted where asserts are on, and the start
+        // comes back.
+        ith::test::AssertCapture capture;
+        CHECK(ith::lockedScale(ith::Vec3(1.0f, 2.0f, 3.0f), 3, 9.0f) == ith::Vec3(1.0f, 2.0f, 3.0f));
+#ifdef ITH_ENABLE_ASSERTS
+        CHECK(capture.count() == 1);
+#else
+        CHECK(capture.count() == 0);
+#endif
     }
 }
 

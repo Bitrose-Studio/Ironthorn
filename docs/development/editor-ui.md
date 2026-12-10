@@ -279,7 +279,9 @@ caller, so registering or importing the same RHI texture again must start from t
   `codepoints.json`. `commandIcon(id)` gives the icon a menu shows for a command, and
   `panelIcon(id)` the icon of a panel (by panel id, not instance id) on its tab and in the Window
   menu: Viewport `monitor`, Outliner `list-tree`, Details `sliders-horizontal`, Content Browser
-  `folder-tree`, Output Log `scroll-text`.
+  `folder-tree`, Output Log `scroll-text`. The main toolbar's transform tools are `move`,
+  `rotate-3d` and `scale-3d`, its layout menu `layout-dashboard`, Help > About `info`, and Details'
+  scale lock `lock` and `lock-open`.
 
 The build copies the font files and their licences (`Inter-LICENSE.txt`, `JetBrainsMono-OFL.txt`,
 `Lucide-LICENSE.txt`) to `fonts/` next to the executables ([third-party code](third-party.md)).
@@ -312,27 +314,49 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
 
 `drawEditorShell(session, keymap, state, dock)` draws:
 
-- the **main menu bar**: File and Edit (`kShellMenus`), listing the registry's commands of those
-  categories, the built-in ones in Unreal's order (New Level, Open Level, Save, Save As; Undo,
-  Redo, Duplicate, Delete, ...), each with its icon and the first chord the keymap binds to it
-  ("Ctrl+Z"). A command that can't run now is disabled, its reason as the tooltip. Choosing one runs
+- the **main menu bar** (`kShellMenus`: File, Edit, Window, Help): File and Edit list the
+  registry's commands of those categories, the built-in ones in a fixed order (New Level, Open
+  Level, Save, Save As; Undo, Redo, Duplicate, Delete, ...), each with its icon and the first chord
+  the keymap binds to it ("Ctrl+Z"). A command that can't run now is disabled, its reason as the
+  tooltip. Choosing one runs
   it through the registry as a user's gesture (`CommandRegistry::invoke`, so Rename starts renaming
   in the Outliner); commands that need arguments, such as Open Level's path, report the missing
   argument in the status bar until their dialogs exist. The Edit menu ends with Keep Simulation
   Changes (see [Play In Editor](#play-in-editor));
-- the **main toolbar**, a strip under the menu bar over the whole window with the **Place** menu
-  and, right of it, the play controls ([Play In Editor](#play-in-editor)); the dock space starts
-  below it. Place is the place-actor menu of
+- the **main toolbar**, a strip under the menu bar over the whole window with, left to right, the
+  **Place** menu, the **transform tool** buttons, the play controls
+  ([Play In Editor](#play-in-editor)) and, at its right end, the **layout menu**; the dock space
+  starts right below it. The toolbar and the status bar are exactly as tall as the shell reserves
+  for them (one frame height plus the window padding, and one frame height): ImGui grows a window
+  to its minimum size (`style.WindowMinSize`, 32 units), which is taller, so the shell lowers that
+  minimum while it begins them; before, the toolbar covered the top of the right column's tab bar.
+  Place is the place-actor menu of
   [ADR-0008](../decisions/0008-editor-familiar-to-unreal-developers.md) rule 2: Cube, Sphere, Plane
   and Cylinder, each adding a shape as the Outliner's [Add Shape](#viewport) does (one undo entry,
   the new entity selected), its result shown in the status bar. It is disabled, with the reason as
   its tooltip, while `ith.entity.create` can't run: while playing, during an interaction or while a
   level is being opened. `EditorShellState::place` tells tests whether it was enabled and where its
-  button and items were;
+  button and items were. The transform tool buttons (`transformToolButtons`) show the Translate,
+  Rotate and Scale icons, the current tool's button in the selection colour, and run
+  `ith.viewport.translate_tool`, `rotate_tool` and `scale_tool`, the commands of the viewport
+  toolbar's own tool buttons, which stay; their tooltips name the keymap's chord (W, E, R). The
+  layout menu shows the layout last loaded and lists the named layouts, the default first, as
+  Window > Load Layout does: choosing one runs `ith.window.load_layout` with its name, and Reset
+  Layout at its end runs `ith.window.reset_layout`. Both are disabled, with the reason as the
+  tooltip, while their commands can't run (during an interaction, while a level is being opened).
+  `EditorShellState::tools` and `layout` tell tests what was drawn;
 - the **Window** menu: the panels with their icons (checked when open; choosing one opens or
   focuses it) and Load Layout, Save Layout As (a dialog for the name that asks before overwriting),
   Set as Default, Delete Layout and Reset Layout
   ([ADR-0040](../decisions/0040-editor-docking-panels-and-layouts.md));
+- the **Help** menu with **About Ironthorn**, a dialog with the engine version and license and a
+  list headed "Third-party software used by Ironthorn and its tools" (name, project address,
+  version and license), with a note on where the full license texts are. The list is an
+  acknowledgement, not a set of license notices: it names every library of the table in
+  `docs/development/third-party.md`, build tools included, whether or not a game ships it. The
+  build embeds that file into `editor_ui`, and `thirdPartyNotices()` (`ThirdPartyNotices.h`) parses
+  its table rows, so the dialog and the documentation can't disagree. Opening the dialog changes
+  nothing, so it is not a command, like the Save Layout As dialog;
 - the **dock space** over the rest of the window, where `ith::DockLayout` (`DockLayout.cpp`) builds
   the layout session's current layout with DockBuilder, draws every open panel and reads what the
   user arranges back into the layout session. A dock node's tab bar has no window menu button and
@@ -343,9 +367,16 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   depend on the instance id alone;
 - the **status bar**: the **Content Drawer** button, which runs `ith.content.toggle_drawer` on the
   press (a release would first close the open drawer as a click outside it), with the keymap's chord
-  in its tooltip; the level's file name or "Untitled", with " *" for unsaved changes; while a play
-  session exists, its state chip ("Playing 0:12.4"); and the last menu or toolbar command or its
-  error.
+  in its tooltip; the document's title (`documentTitle`: the level's name, `EditorDocument::name()`,
+  with " *" for unsaved changes); while a play session exists, its state chip ("Playing 0:12.4");
+  and the last menu or toolbar command or its error.
+
+The window keeps the operating system's title bar (ADR-0029 rule 16). Its title is
+`editorWindowTitle(session)`: the document's title as the status bar shows it, the project's name
+(the last segment of its directory, left out for an empty directory or a root) and "Ironthorn
+Editor", joined by " - ", as in `Main * - Sample - Ironthorn Editor`. The editor makes `--project`
+absolute against the working directory (`fs::currentDirectory`), so `--project .` still shows the
+project's name. It sets the title through `Window::setTitle` whenever it changes.
 
 ## Panels
 
@@ -433,6 +464,18 @@ Each of the three fields of a `Vec3`, `DVec3` or `Quat` editor has a bar on its 
 theme's `gizmoAxisX`, `gizmoAxisY` or `gizmoAxisZ`, the colours of the gizmo's handles; on a colour
 stored as a `Vec3` (`ShapeRenderer::color`) they read as red, green and blue. `axisTags` tells tests
 what was drawn.
+
+**Scale lock.** The scale of a `Transform` (Location, Rotation and Scale of `LocalTransform`) has a
+lock toggle at the right of its name: a closed lock while it is on, an open one while it is off (the
+default). It belongs to the panel and is not saved. While it is on, editing one axis, by a drag or a
+typed number, sets the other two by the same factor (`lockedScale` in `editor_core`), so the
+proportions stay. The factor is taken from the values when the edit began, so a drag that passes
+through zero doesn't lose them. An axis that starts at zero gives no factor: then only that axis
+changes. Ending an edit with the axis at zero therefore collapses all three to zero, and the lock
+can't bring the other two back: unlock and set them, or undo. A factor that would overflow a float
+changes only the edited axis too. The edit is still one interaction or one command, so one undo
+entry. `scaleLocked` and
+`scaleLockRect` tell tests what was drawn.
 
 Editors are found by the value's type id, then by its kind:
 

@@ -691,6 +691,16 @@ TEST_SUITE("file_system.known_folders") {
         }
     }
 
+    TEST_CASE("the current directory is an absolute, normalized directory") {
+        const ith::Expected<std::string> current = fs::currentDirectory();
+        REQUIRE(current.hasValue());
+        if (current) {
+            CHECK(fs::isAbsolutePath(*current));
+            CHECK(fs::normalizePath(*current) == *current);
+            CHECK(kindOf(*current) == fs::FileKind::Directory);
+        }
+    }
+
     TEST_CASE("the user folders are absolute and normalized") {
         for (const ith::Expected<std::string>& folder : {fs::userConfigDirectory(), fs::userCacheDirectory()}) {
             REQUIRE(folder.hasValue());

@@ -10,6 +10,12 @@ Every dependency is fetched at configure time as an archive pinned by URL and SH
 - a platform check, including consoles;
 - a line in the table below.
 
+The editor's Help > About lists this table: the build embeds this file into the `editor_ui`
+module and reads every row that starts with `| [` (the library as a link, then its version and
+license), so the dialog can't fall behind it. The dialog is an acknowledgement; it doesn't replace
+the license texts a game ships. Keep one library per row in that form, with no `|` inside a
+cell; links and code spans in a cell are shown as plain text.
+
 | Library | Version | License | Used for | Shipped in games |
 |---|---|---|---|---|
 | [doctest](https://github.com/doctest/doctest) | 2.5.3 | MIT | unit tests | no |

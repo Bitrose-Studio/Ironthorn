@@ -795,6 +795,25 @@ Expected<std::string> executableDirectory() {
     return std::string(parentPath(normalized));
 }
 
+Expected<std::string> currentDirectory() {
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        // The result is the length without the NUL when it fits, else the size the buffer needs.
+        const DWORD length = GetCurrentDirectoryW(static_cast<DWORD>(buffer.size()), buffer.data());
+        if (length == 0) {
+            return makeError("fs.not_found", "can't read the current directory: " + systemMessage(GetLastError()));
+        }
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            break;
+        }
+        buffer.resize(length);
+    }
+    const std::string path = toUtf8(buffer);
+    std::string storage;
+    return normalizePath(withoutVerbatimPrefix(path, storage));
+}
+
 Expected<std::string> userConfigDirectory() {
     return knownFolder(FOLDERID_RoamingAppData, "roaming application data");
 }

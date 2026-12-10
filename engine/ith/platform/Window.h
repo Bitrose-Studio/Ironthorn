@@ -13,6 +13,7 @@
 #include "ith/platform_events/Event.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace ith {
@@ -74,6 +75,15 @@ public:
     // The operating system's handles for this window; std::monostate when the video driver has
     // none (the "offscreen" driver). See NativeWindowHandle.h for how long each handle lives.
     NativeWindowHandle nativeHandle() const;
+
+    // The title, UTF-8: WindowDesc::title, or what setTitle() set last.
+    std::string title() const;
+
+    // Sets the title the operating system shows in the window's title bar and task bar. The caller
+    // passes valid UTF-8; the title ends at an interior NUL, if any. title() returns it from then
+    // on. Fails with "platform.window_title_failed" only when the window no longer exists or SDL
+    // refuses it (a popup window); a video driver that can't show a title still succeeds.
+    Expected<void> setTitle(std::string_view title);
 
     // Relative mouse mode (ADR-0013 rule 5): while on and the window has focus, the cursor is
     // hidden and locked to the window, and MouseMoved reports the mouse's unaccelerated motion.

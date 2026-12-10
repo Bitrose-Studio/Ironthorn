@@ -586,6 +586,18 @@ Expected<std::string> executableDirectory() {
 #endif
 }
 
+Expected<std::string> currentDirectory() {
+    std::string buffer(256, '\0');
+    while (::getcwd(buffer.data(), buffer.size()) == nullptr) {
+        if (errno != ERANGE) {
+            return posixError("can't read", "the current directory", errno);
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+    buffer.resize(std::strlen(buffer.c_str()));
+    return normalizePath(buffer);
+}
+
 Expected<std::string> userConfigDirectory() {
     return xdgDirectory("XDG_CONFIG_HOME", ".config");
 }

@@ -29,6 +29,12 @@
 // Vec3, DVec3 or rotation has a bar on its left edge in the theme's gizmoAxisX, gizmoAxisY or
 // gizmoAxisZ, first field to last; on a colour stored as a Vec3 they read as red, green and blue.
 //
+// The scale of a Transform (LocalTransform's) has a lock toggle at the right of its name, off until
+// pressed, for the panel, not saved. While it is on, editing one axis by a drag or a typed number
+// sets the other two by the same factor, from the values when the edit began (lockedScale): one
+// interaction or one command, so one undo entry. An axis that starts at zero gives no factor, so
+// only it changes.
+//
 // A drag field is one interaction (DetailsModel::beginEdit, previewValue each frame, commitEdit
 // when released): the world changes live and the drag is one undo entry; Esc cancels it. Check
 // boxes, combo boxes, pickers and text fields set their value with one command. Values that
@@ -85,6 +91,13 @@ public:
     // it drew none (another type, or a row that wasn't drawn).
     [[nodiscard]] std::optional<std::array<AxisTag, 3>> axisTags(std::string_view key) const;
 
+    // Whether the scale lock is on.
+    [[nodiscard]] bool scaleLocked() const noexcept { return m_scaleLocked; }
+
+    // Where the last draw put the scale lock toggle of the row with `key`, or nullopt when it drew
+    // none there (not a Transform's scale, or a row that wasn't drawn).
+    [[nodiscard]] std::optional<UiRect> scaleLockRect(std::string_view key) const;
+
     // What a value editor did in a frame (DetailsPanel.cpp).
     struct EditEvents;
 
@@ -103,12 +116,22 @@ private:
     EditEvents drawEntity(const DetailsRow& row, Entity& value, bool mixed);
     // Draws the axis bars over the three fields of the item just drawn, on the row keyed `key`.
     void drawAxisTags(const std::string& key);
+    // Draws the scale lock toggle at the right of the name cell of the row keyed `key`.
+    void drawScaleLock(const std::string& key, bool readOnly);
+    // With the lock on, turns the edit of one axis of the scale `edited` (the field held `before`
+    // when drawn) into the proportional scale; `events` are the field's.
+    void lockScale(const std::string& key, const Vec3& before, Vec3& edited, const EditEvents& events);
 
     EditorSession* m_session;
     ThemeTokens m_theme;
     DetailsModel m_model;
     std::unordered_map<std::string, UiRect> m_values;
     std::unordered_map<std::string, std::array<AxisTag, 3>> m_axisTags;
+    std::unordered_map<std::string, UiRect> m_scaleLocks;
+    bool m_scaleLocked = false;
+    // The scale row being dragged with the lock on, and its value when the drag began.
+    std::string m_scaleKey;
+    Vec3 m_scaleStart{1.0f};
     // The text field being edited and its text, kept while it is active.
     std::string m_textKey;
     std::array<char, 1024> m_text{};

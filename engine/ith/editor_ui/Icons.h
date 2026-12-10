@@ -73,15 +73,25 @@ inline constexpr Icon kOutliner{"list-tree", 0xE408};
 inline constexpr Icon kDetails{"sliders-horizontal", 0xE29A};
 inline constexpr Icon kContentBrowser{"folder-tree", 0xE33C};
 inline constexpr Icon kOutputLog{"scroll-text", 0xE45F};
+// The main toolbar's transform tools and layout menu, Help > About, and Details' scale lock.
+inline constexpr Icon kTranslate{"move", 0xE121};
+inline constexpr Icon kRotate{"rotate-3d", 0xE2EA};
+inline constexpr Icon kScale{"scale-3d", 0xE2EB};
+inline constexpr Icon kLayout{"layout-dashboard", 0xE1C1};
+inline constexpr Icon kInfo{"info", 0xE0F9};
+inline constexpr Icon kLock{"lock", 0xE10B};
+inline constexpr Icon kUnlock{"lock-open", 0xE10C};
 
 // Every icon above, for the codepoint check.
 inline constexpr std::array kAll{
-    kFilePlus,  kFolderOpen, kSave,         kSaveAll,        kUndo,        kRedo,    kTrash,   kCopy,     kPencil,
-    kSelectAll, kCircleX,    kPlus,         kReset,          kSearch,      kClose,   kFolder,  kFile,     kFileQuestion,
-    kFileText,  kMap,        kBox,          kImage,          kMusic,       kWarning, kRefresh, kGrid,     kList,
-    kFilter,    kSort,       kChevronRight, kImport,         kFolderPlus,  kFolders, kPlay,    kSimulate, kPause,
-    kStop,      kStep,       kPossess,      kEject,          kKeepChanges, kSphere,  kPlane,   kCylinder, kEntity,
-    kViewport,  kOutliner,   kDetails,      kContentBrowser, kOutputLog};
+    kFilePlus,       kFolderOpen,   kSave,      kSaveAll,  kUndo,   kRedo,         kTrash,    kCopy,
+    kPencil,         kSelectAll,    kCircleX,   kPlus,     kReset,  kSearch,       kClose,    kFolder,
+    kFile,           kFileQuestion, kFileText,  kMap,      kBox,    kImage,        kMusic,    kWarning,
+    kRefresh,        kGrid,         kList,      kFilter,   kSort,   kChevronRight, kImport,   kFolderPlus,
+    kFolders,        kPlay,         kSimulate,  kPause,    kStop,   kStep,         kPossess,  kEject,
+    kKeepChanges,    kSphere,       kPlane,     kCylinder, kEntity, kViewport,     kOutliner, kDetails,
+    kContentBrowser, kOutputLog,    kTranslate, kRotate,   kScale,  kLayout,       kInfo,     kLock,
+    kUnlock};
 
 } // namespace icons
 

@@ -6,16 +6,28 @@
 // each; the Edit menu ends with Keep Simulation Changes. Choosing one runs it through the registry,
 // as every action does (ADR-0037 rule 1). The Window menu lists the panels (checked when open) and
 // the layout commands: Load Layout, Save Layout As (a dialog asks for the name and confirms an
-// overwrite), Set as Default, Delete Layout (user layouts) and Reset Layout. A command that can't
-// run now is shown disabled with its reason as the tooltip; one that fails reports its error in the
-// status bar.
+// overwrite), Set as Default, Delete Layout (user layouts) and Reset Layout. The Help menu holds
+// About Ironthorn, a dialog with the engine version and the third-party software with its versions
+// and licenses (ThirdPartyNotices.h); opening it changes nothing, so it is not a command, like the
+// Save Layout As dialog. A command that can't run now is shown disabled with its reason as the
+// tooltip; one that fails reports its error in the status bar.
 //
-// The main toolbar, a strip under the menu bar over the whole window, holds the Place menu and the
-// Play In Editor controls (docs/specs/play-in-editor.md 3.2; playToolbarControls). Place (ADR-0008
-// rule 2's place-actor menu) lists the shapes (kShapeChoices); choosing one runs ith.entity.create
-// with addShapeArgs, as the Outliner's Add Shape does: one undo entry, the new entity selected. The
-// menu is disabled, with the reason as its tooltip, while that command can't run (while playing,
-// during an interaction or while a level is being opened). The status bar starts with the
+// The main toolbar, a strip under the menu bar over the whole window, holds, left to right, the
+// Place menu, the transform tool buttons (transformToolButtons), the Play In Editor controls
+// (docs/specs/play-in-editor.md 3.2; playToolbarControls), and at its right end the layout menu.
+// Place (ADR-0008 rule 2's place-actor menu) lists the shapes (kShapeChoices); choosing one runs
+// ith.entity.create with addShapeArgs, as the Outliner's Add Shape does: one undo entry, the new
+// entity selected. The menu is disabled, with the reason as its tooltip, while that command can't
+// run (while playing, during an interaction or while a level is being opened). The tool buttons
+// run ith.viewport.translate_tool, rotate_tool and scale_tool, as the viewport toolbar's do, and
+// the current tool's button has the selection colour. The layout menu shows the layout last loaded
+// and lists the named layouts, the default first, as Window > Load Layout does: choosing one runs
+// ith.window.load_layout with its name, and Reset Layout at the end runs ith.window.reset_layout.
+// It is disabled, with the reason as its tooltip, while Load Layout can't run.
+//
+// The toolbar and the status bar are exactly as tall as the shell reserves for them: ImGui would
+// otherwise grow them to its minimum window size (style.WindowMinSize), over the dock space. The
+// status bar starts with the
 // Content Drawer button, which runs ith.content.toggle_drawer on the press
 // (docs/specs/content-browser.md 3.16), then shows the level's title, while a play session exists a
 // chip with its state and the game's elapsed time (spec 3.13, PlayIndicators.h), and the last
@@ -49,8 +61,46 @@ struct Capabilities;
 } // namespace rhi
 
 // The menus of the main menu bar, in order; File and Edit list the commands of the category of their
-// name, Window the panels and the layout commands.
-inline constexpr std::array<std::string_view, 3> kShellMenus = {"File", "Edit", "Window"};
+// name, Window the panels and the layout commands, Help About Ironthorn.
+inline constexpr std::array<std::string_view, 4> kShellMenus = {"File", "Edit", "Window", "Help"};
+
+// What the About dialog says about the engine's own license, under its version.
+inline constexpr std::string_view kEngineLicenseNote = "Licensed under the Apache License, Version 2.0.";
+
+// One transform tool button of the main toolbar.
+struct ToolButton {
+    // The command it runs, without arguments, as a user's gesture: ith.viewport.translate_tool,
+    // rotate_tool or scale_tool. This and `label` view static strings.
+    std::string_view command;
+    // "Translate", "Rotate" or "Scale"; the button shows only the icon.
+    std::string_view label;
+    Icon icon;
+    // The tool is the current one (Viewports::tool()).
+    bool active = false;
+    // Whether the command can run now (CommandRegistry::canExecute).
+    bool enabled = false;
+    // The label with the first chord the keymap binds ("Translate (W)"), then, on a second line, the
+    // command's tooltip, or why it can't run now.
+    std::string tooltip;
+    // Where the shell drew it (EditorShellState::tools); empty from transformToolButtons.
+    UiRect rect;
+};
+
+// One item of the main toolbar's layout menu as the last frame drew it.
+struct LayoutMenuItem {
+    std::string label;
+    UiRect rect;
+};
+
+// The main toolbar's layout menu as the last frame drew it.
+struct LayoutMenu {
+    // Whether it can be opened: ith.window.load_layout can run now.
+    bool enabled = false;
+    // Its button, while the menu is closed; empty while it is open.
+    UiRect button;
+    // While the menu is open: the named layouts in menu order, then "Reset Layout"; empty otherwise.
+    std::vector<LayoutMenuItem> items;
+};
 
 // One control of the main toolbar.
 struct PlayToolbarControl {
@@ -103,7 +153,24 @@ struct EditorShellState {
     std::vector<PlayToolbarControl> toolbar;
     // The main toolbar's Place menu as the last frame drew it.
     PlaceMenu place;
+    // The main toolbar's transform tool buttons as the last frame drew them.
+    std::array<ToolButton, 3> tools{};
+    // The main toolbar's layout menu as the last frame drew it.
+    LayoutMenu layout;
+    // Open the About dialog on the next frame (Help > About Ironthorn).
+    bool openAbout = false;
 };
+
+// The transform tool buttons of the main toolbar, left to right: Translate, Rotate and Scale, the
+// current tool's active. A button whose command isn't registered is disabled.
+[[nodiscard]] std::array<ToolButton, 3> transformToolButtons(EditorSession& session, const Keymap& keymap);
+
+// The main window's title: documentTitle, then the project's name (the last segment of the session's
+// project directory, left out when that is empty or a root; a relative "." or ".." would show as
+// it is, so the editor makes --project absolute), then "Ironthorn Editor", joined by " - ":
+// "Main * - Sample - Ironthorn Editor". The application sets it on its window (Window::setTitle)
+// when it changes.
+[[nodiscard]] std::string editorWindowTitle(const EditorSession& session);
 
 // The play controls the main toolbar shows now, left to right (spec 3.2): without a session Play and
 // Simulate; with one Stop, Pause or Resume, Step and Eject or Possess, so Stop takes Play's place.
@@ -114,8 +181,9 @@ struct EditorShellState {
 // The text a menu shows for a chord: "Ctrl+Z", "Ctrl+Alt+S", "Delete".
 [[nodiscard]] std::string chordLabel(const Chord& chord);
 
-// The status bar's text for the document: the level's file name, or "Untitled", with " *" when it
-// has unsaved changes.
+// The document's title, as the status bar and the window title show it: the level's name
+// (EditorDocument::name: "Main", or "Untitled" before it is saved), with " *" when it has unsaved
+// changes.
 [[nodiscard]] std::string documentTitle(const EditorSession& session);
 
 // Logs the editor's start-up summary at Info in the category "Editor" (EditorLog.h); the Output

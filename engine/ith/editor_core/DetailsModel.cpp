@@ -8,6 +8,7 @@
 #include "ith/editor_core/CommandArgs.h"
 #include "ith/editor_core/EditorLabel.h"
 #include "ith/editor_core/EditorSession.h"
+#include "ith/foundation/Assert.h"
 #include "ith/foundation/StringUtils.h"
 #include "ith/math/Math.h"
 #include "ith/reflection/Patch.h"
@@ -168,6 +169,25 @@ void clampNumber(const TypeInfo& type, void* value, double low, double high) noe
 } // namespace
 
 // --- Free functions ---
+
+Vec3 lockedScale(const Vec3& start, std::size_t axis, float value) noexcept {
+    ITH_ASSERT_MSG(axis < 3, "a scale has the axes 0, 1 and 2");
+    if (axis >= 3) {
+        return start;
+    }
+    const auto index = static_cast<Vec3::length_type>(axis);
+    Vec3 result = start;
+    if (start[index] != 0.0f) {
+        // A start so close to zero that the factor overflows, or other axes that would overflow,
+        // give a non-finite component: then only the edited axis changes.
+        const Vec3 scaled = start * (value / start[index]);
+        if (std::isfinite(scaled.x) && std::isfinite(scaled.y) && std::isfinite(scaled.z)) {
+            result = scaled;
+        }
+    }
+    result[index] = value;
+    return result;
+}
 
 Vec3 eulerDegrees(const Quat& rotation) noexcept {
     // m[c][r] is row r, column c of R = Ry(yaw) * Rx(pitch) * Rz(roll).

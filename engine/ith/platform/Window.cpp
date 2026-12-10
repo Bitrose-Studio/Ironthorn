@@ -6,6 +6,8 @@
 #include <SDL3/SDL.h>
 
 #include <cstring>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace ith {
@@ -94,6 +96,25 @@ NativeWindowHandle Window::nativeHandle() const {
             .window =
                 static_cast<std::uint64_t>(SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)),
         };
+    }
+    return {};
+}
+
+std::string Window::title() const {
+    SDL_Window* window = sdlWindow(m_id);
+    const char* title = window != nullptr ? SDL_GetWindowTitle(window) : nullptr;
+    return title != nullptr ? std::string(title) : std::string();
+}
+
+// NOLINTNEXTLINE(readability-make-member-function-const): changes the window's state
+Expected<void> Window::setTitle(std::string_view title) {
+    SDL_Window* window = sdlWindow(m_id);
+    if (window == nullptr) {
+        return makeError("platform.window_title_failed", "the window no longer exists");
+    }
+    const std::string text(title);
+    if (!SDL_SetWindowTitle(window, text.c_str())) {
+        return detail::sdlError("platform.window_title_failed", "the window title could not be set");
     }
     return {};
 }

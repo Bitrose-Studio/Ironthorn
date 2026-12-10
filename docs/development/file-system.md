@@ -58,7 +58,7 @@ Three roots are recognized: `/`, a drive root `C:/` and a UNC root `//server/sha
 | `move(from, to)` | Never replaces an existing target (`fs.already_exists`), except a rename that changes only the case of the same file. |
 | `pathInside(path, folder)` | Whether `path` is `folder` or inside it as the operating system sees it, and the rest of the path. See below. |
 | `hasUnusableName(path)` | True for a raw path that no function here can address: on POSIX a name holding `\`. |
-| `executableDirectory()`, `userConfigDirectory()`, `userCacheDirectory()` | Known folders, absolute and normalized. |
+| `executableDirectory()`, `currentDirectory()`, `userConfigDirectory()`, `userCacheDirectory()` | Known folders, absolute and normalized. |
 
 Kinds are `File`, `Directory`, `FileLink`, `DirectoryLink` (symbolic links; on Windows junctions
 too) and `Other` (devices, pipes, sockets and links whose target is missing). Listings don't
@@ -147,11 +147,13 @@ valid name character, but every function here reads it as a separator.
 | Function | Windows | Linux |
 |---|---|---|
 | `executableDirectory()` | `GetModuleFileNameW` | `/proc/self/exe` |
+| `currentDirectory()` | `GetCurrentDirectoryW` | `getcwd` |
 | `userConfigDirectory()` | the roaming application data folder | `$XDG_CONFIG_HOME` when absolute, else `~/.config` |
 | `userCacheDirectory()` | the local application data folder | `$XDG_CACHE_HOME` when absolute, else `~/.cache` |
 
-Callers append `<Organization>/<Application>`. Other platforms fail with `fs.unsupported` until
-they implement the functions.
+Callers append `<Organization>/<Application>` to the user folders. The working directory is
+process-wide: read it at start-up, before other threads run. The editor joins a relative
+`--project` to it. Other platforms fail with `fs.unsupported` until they implement the functions.
 
 ## Errors
 

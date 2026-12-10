@@ -177,6 +177,12 @@ inline constexpr std::string_view kTemporaryMarker = ".tmp-";
 // The directory of the running executable, absolute and normalized.
 [[nodiscard]] Expected<std::string> executableDirectory();
 
+// The process's working directory, absolute and normalized. joinPath(currentDirectory(), path)
+// makes a relative command-line path absolute. Fails with an "fs." error when the directory can't
+// be read (it was removed, or a parent can't be searched). The working directory is process-wide:
+// read it at start-up, before other threads run.
+[[nodiscard]] Expected<std::string> currentDirectory();
+
 // The user's configuration directory, absolute and normalized: the roaming application data folder
 // on Windows, $XDG_CONFIG_HOME on Linux when it is set to an absolute path, else ~/.config. Callers
 // append "<Organization>/<Application>". Fails with "fs.not_found" when the folder can't be

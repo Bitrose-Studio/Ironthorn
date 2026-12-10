@@ -71,6 +71,11 @@ while (running) {
 - **Native handles** (`Window::nativeHandle()`) are a `std::variant` of Win32, Wayland and X11
   handles, for the RHI to create its surface. They are `std::monostate` on the headless driver.
   Window handles live as long as the `Window`, display connections as long as the `Platform`.
+- **Title.** `Window::setTitle(text)` sets the UTF-8 title the operating system shows in the title
+  bar and task bar, and `Window::title()` reads it back (the editor shows the level and the
+  project in it). Set it when it changes, not every frame. The text is UTF-8 and ends at an
+  interior NUL. It fails only for a window that no longer exists or a popup; a video driver that
+  shows no title still succeeds.
 - **On Wayland a window appears only once something is presented to it**, so a window without a
   renderer (such as `window_player`'s today) stays invisible there.
 - **Cursor.** `Platform::setCursor(CursorShape)` sets one of the system shapes (arrow, text,
@@ -80,8 +85,8 @@ while (running) {
   `platform.cursor_failed` and the shape stays; callers such as the editor UI ignore that.
 - **Errors** from SDL are `ith::Expected` errors with stable codes (`platform.init_failed`,
   `platform.window_failed`, `platform.clipboard_failed`, `platform.relative_mouse_failed`,
-  `platform.text_input_failed`, `platform.cursor_failed`) and SDL's message. Reading the clipboard
-  returns an empty string when there is no text or it can't be read.
+  `platform.text_input_failed`, `platform.cursor_failed`, `platform.window_title_failed`) and SDL's
+  message. Reading the clipboard returns an empty string when there is no text or it can't be read.
 
 ## Dropped files and the open-file dialog
 

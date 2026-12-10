@@ -303,6 +303,14 @@ private:
 [[nodiscard]] Vec3 eulerDegrees(const Quat& rotation) noexcept;
 [[nodiscard]] Quat quatFromEulerDegrees(const Vec3& degrees) noexcept;
 
+// Details' scale lock: the scale `start` with its axis `axis` (0 to 2, asserted; out of range returns
+// `start`) set to `value` and the other two scaled by the same factor, value / start[axis], so the
+// proportions stay. When start[axis] is zero, or scaling would make an axis infinite or NaN, only
+// that axis changes and the others keep their values. A `value` of zero zeroes all three, and no
+// later call can restore them. The other axes come from `start` (the value when the edit began),
+// not from the last frame's result, so a drag through zero doesn't lose them.
+[[nodiscard]] Vec3 lockedScale(const Vec3& start, std::size_t axis, float value) noexcept;
+
 // Clamps a number, or each number of a math vector, at `value` of `type` to the field's Min and Max;
 // other values and fields without a range are left alone.
 void clampToField(const TypeInfo& type, void* value, const FieldInfo* field) noexcept;

@@ -930,6 +930,10 @@ where the entity already is runs nothing.
   `entityLabel` shows a reference.
 - **Rotation.** `eulerDegrees` and `quatFromEulerDegrees` convert between a quaternion and X, Y
   and Z in degrees: pitch, yaw and roll about X, Y and Z, applied as yaw, then pitch, then roll.
+- **Scale lock.** `lockedScale(start, axis, value)` is the scale `start` with `axis` set to `value`
+  and the other two scaled by `value / start[axis]`, for Details' scale lock. When `start[axis]` is
+  zero, or the factor or a scaled axis isn't finite, only that axis changes. Setting an axis to
+  zero zeroes all three, and a later call can't restore them.
 
 ### Content Browser
 

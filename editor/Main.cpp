@@ -1,13 +1,15 @@
 // ironthorn_editor: the Ironthorn editor (ADR-0008, ADR-0029, ADR-0040, ADR-0049, ADR-0053). It opens
-// a window with the editor shell - the main menu with the File, Edit and Window commands and their
-// shortcuts, the main toolbar with Play In Editor's controls, the dock space with the panels
+// a window titled with the level and the project (editorWindowTitle) and the editor shell - the main
+// menu with the File, Edit, Window and Help menus and their shortcuts, the main toolbar with Place,
+// the transform tools, Play In Editor's controls and the layout menu, the dock space with the panels
 // (Viewport, Outliner, Details, Content Browser, Output Log) in the last session's layout, the
 // content drawer on Ctrl + Space, and the status bar - over one editor session of a project, whose
 // Content folder is scanned when it opens. A play session ticks once per frame while it runs. The
 // Output Log's sink is installed early: records logged after it (the warnings, routed through the
 // log, and the start-up summary of logEditorStartup once the device exists) appear in the panel.
 //
-//   ironthorn_editor --project <dir>            edits the project in <dir>
+//   ironthorn_editor --project <dir>            edits the project in <dir> (a relative <dir> is
+//                                               taken from the working directory)
 //   ironthorn_editor ... --user-dir <dir>       the user configuration layer (default: the user's
 //                                               configuration folder, Ironthorn/Editor)
 //   ironthorn_editor ... --automation <script>  runs an automation script (ADR-0037 rule 19) after
@@ -184,6 +186,15 @@ std::optional<Options> parseOptions(std::span<char* const> arguments) {
     if (options.project.empty()) {
         std::fputs(kUsage, stderr);
         return std::nullopt;
+    }
+    // An absolute project directory names the project in the window title even for "." or "..".
+    if (!ith::fs::isAbsolutePath(options.project)) {
+        const ith::Expected<std::string> current = ith::fs::currentDirectory();
+        if (!current) {
+            fail(current.error());
+            return std::nullopt;
+        }
+        options.project = ith::fs::joinPath(*current, options.project);
     }
     return options;
 }
@@ -404,6 +415,19 @@ float pixelDensity(const ith::Window& window) {
 // Seconds between two times, for the UI's time step.
 float secondsBetween(Clock::time_point earlier, Clock::time_point later) {
     return std::chrono::duration<float>(later - earlier).count();
+}
+
+// Sets the window's title (editorWindowTitle: the level, its unsaved changes and the project) when it
+// differs from `shown`, the title set last; a failure is warned about once per title.
+void updateWindowTitle(const ith::EditorSession& session, ith::Window& window, std::string& shown) {
+    std::string title = ith::editorWindowTitle(session);
+    if (title == shown) {
+        return;
+    }
+    if (const ith::Expected<void> set = window.setTitle(title); !set) {
+        warn(set.error());
+    }
+    shown = std::move(title);
 }
 
 // Whether a close request may end the editor. Unsaved changes keep it open once (ADR-0037 rule
@@ -695,6 +719,8 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     bool running = true;
     // A close was refused once because of unsaved changes.
     bool closeWarned = false;
+    // The window title last set (editorWindowTitle).
+    std::string shownTitle;
     while (running) {
         // ADR-0035 rule 22: events (waiting while idle), main-thread jobs, input, update, render.
         const std::chrono::milliseconds timeout = idle.waitTimeout(input.focusedWindow() == window.id());
@@ -740,6 +766,7 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
         ith::drawEditorShell(session, keymap, shell, dock);
         contentBrowser.drawDrawer();
         ui.endFrame();
+        updateWindowTitle(session, window, shownTitle);
         if (!render(device, target, graph, pool, ui, **viewportPanel)) {
             status = 1;
             break;

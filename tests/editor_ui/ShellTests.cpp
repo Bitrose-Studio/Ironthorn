@@ -1,4 +1,6 @@
 // The editor shell (menus from the command registry with keymap chords, the toolbar's Place menu,
+// transform tool buttons and layout menu, the toolbar ending where the dock space starts, Help >
+// About with the third-party notices, the window title,
 // dock space, status bar, start-up summary), the icons checked against the pinned Lucide font and the
 // panels' icons, the UI shader source and the idle policy.
 
@@ -6,19 +8,27 @@
 #include "ith/ecs/Hierarchy.h"
 #include "ith/ecs/World.h"
 #include "ith/editor_core/AddShape.h"
+#include "ith/editor_core/EditorLayout.h"
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/Keymap.h"
+#include "ith/editor_core/LayoutSession.h"
+#include "ith/editor_core/PanelRegistry.h"
+#include "ith/editor_core/Viewports.h"
 #include "ith/editor_ui/DockLayout.h"
 #include "ith/editor_ui/EditorShell.h"
 #include "ith/editor_ui/EditorUiShader.h"
 #include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/IdlePolicy.h"
+#include "ith/editor_ui/ThirdPartyNotices.h"
 #include "ith/file_system/FileSystem.h"
+#include "ith/file_system/Path.h"
 #include "ith/foundation/Log.h"
 #include "ith/foundation/LogRingBuffer.h"
+#include "ith/foundation/Uuid.h"
 #include "ith/foundation/Version.h"
 #include "ith/reflection/TypeRegistry.h"
 #include "ith/rhi/Capabilities.h"
+#include "ith/serialization/Json.h"
 #include "ith/shapes/ShapeRenderer.h"
 
 #include "EditorUiTestSupport.h"
@@ -27,8 +37,11 @@
 #include <imgui.h>
 
 #include <chrono>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -57,6 +70,112 @@ Keymap engineKeymap(const EditorSession& session) {
     const Config config({{.name = "engine", .directory = "engine/config"}});
     std::vector<Error> warnings;
     return Keymap::load(config, session.commands(), warnings);
+}
+
+void removeTree(const std::string& path) {
+    const Expected<std::optional<fs::FileInfo>> info = fs::fileInfo(path);
+    if (!info || !info->has_value()) {
+        return;
+    }
+    if ((*info)->kind == fs::FileKind::Directory) {
+        if (Expected<std::vector<fs::DirectoryEntry>> entries = fs::listDirectory(path)) {
+            for (const fs::DirectoryEntry& entry : *entries) {
+                removeTree(fs::joinPath(path, entry.name));
+            }
+        }
+    }
+    static_cast<void>(fs::remove(path));
+}
+
+serialization::Value json(std::string_view text) {
+    auto parsed = serialization::parseJson(text);
+    REQUIRE(parsed.hasValue());
+    return std::move(*parsed);
+}
+
+// The whole shell over a project folder in the temporary folder ("ith-shell-test-<uuid>", with a
+// Content folder) with the engine configuration and a writable user layer, the P2 panels registered
+// with a line of text each, and the engine's Default layout. Mouse helpers click as a user does.
+struct ShellFixture {
+    ShellFixture() {
+        std::error_code error;
+        const std::u8string base = std::filesystem::temp_directory_path(error).generic_u8string();
+        REQUIRE_FALSE(error);
+        root = fs::joinPath(std::string(base.begin(), base.end()), "ith-shell-test-" + Uuid::generate().toString());
+        REQUIRE(fs::createDirectories(fs::joinPath(root, "Content")).hasValue());
+        config.emplace(
+            std::vector<ConfigLayer>{{.name = "engine", .directory = "engine/config"},
+                                     {.name = "user", .directory = fs::joinPath(root, "User"), .writable = true}});
+        session.emplace(types(), EditorSessionOptions{.projectDirectory = root, .config = &*config});
+        keymap.emplace(engineKeymap(*session));
+        const auto panel = [this](std::string id, std::string name, DockPlace place, std::uint32_t instances = 1) {
+            session->panels().add({.id = std::move(id),
+                                   .displayName = std::move(name),
+                                   .defaultDock = place,
+                                   .maxInstances = instances,
+                                   .draw = [](std::string_view instance) {
+                                       ImGui::TextUnformatted(instance.data(), instance.data() + instance.size());
+                                   }});
+        };
+        panel("ith.viewport", "Viewport", DockPlace::Center, 4);
+        panel("ith.outliner", "Outliner", DockPlace::Right);
+        panel("ith.details", "Details", DockPlace::Right);
+        panel("ith.content_browser", "Content Browser", DockPlace::Bottom);
+        panel("ith.output_log", "Output Log", DockPlace::Bottom);
+        dock.emplace(*session);
+        REQUIRE(session->layouts().reset().name == "Default");
+        frames(3);
+    }
+
+    ShellFixture(const ShellFixture&) = delete;
+    ShellFixture& operator=(const ShellFixture&) = delete;
+    ShellFixture(ShellFixture&&) = delete;
+    ShellFixture& operator=(ShellFixture&&) = delete;
+
+    ~ShellFixture() {
+        dock.reset();
+        session.reset();
+        config.reset();
+        removeTree(root);
+    }
+
+    void draw() { drawEditorShell(*session, *keymap, state, *dock); }
+
+    void frames(int count) {
+        for (int i = 0; i < count; ++i) {
+            ui.frame([this] { draw(); });
+        }
+    }
+
+    // A left click at the centre of `rect`, one frame per event, then a frame to settle.
+    void click(UiRect rect) {
+        const float x = rect.centerX();
+        const float y = rect.centerY();
+        ui.events({{.type = EventType::MouseMoved, .x = x, .y = y}});
+        frames(1);
+        ui.events(
+            {{.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left, .clicks = 1, .x = x, .y = y}});
+        frames(1);
+        ui.events({{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left, .x = x, .y = y}});
+        frames(2);
+    }
+
+    UiFixture ui;
+    std::string root;
+    std::optional<Config> config;
+    std::optional<EditorSession> session;
+    std::optional<Keymap> keymap;
+    std::optional<DockLayout> dock;
+    EditorShellState state;
+};
+
+// The ImGui window called `name` (its full name, with the "###" id), which must exist. A pointer,
+// not a reference: GCC 13's -Wdangling-reference would flag a reference returned from a call with a
+// temporary string.
+const ImGuiWindow* windowNamed(const std::string& name) {
+    const ImGuiWindow* window = ImGui::FindWindowByName(name.c_str());
+    REQUIRE_MESSAGE(window != nullptr, name);
+    return window;
 }
 
 } // namespace
@@ -341,5 +460,239 @@ TEST_SUITE("editor_ui.idle") {
         }
         CHECK(idle.waitTimeout(true) == milliseconds(1000));
         CHECK(idle.waitTimeout(false) == milliseconds(1000));
+    }
+}
+
+TEST_SUITE("editor_ui.shell_look") {
+    TEST_CASE("the window title names the level, its unsaved changes and the project") {
+        ShellFixture fixture;
+        EditorSession& session = *fixture.session;
+        const std::string project(fs::fileName(fixture.root));
+        CHECK(editorWindowTitle(session) == "Untitled - " + project + " - Ironthorn Editor");
+        REQUIRE(session.execute("ith.entity.create").hasValue());
+        CHECK(editorWindowTitle(session) == "Untitled * - " + project + " - Ironthorn Editor");
+        // Saved, the level's name without the extension and no marker; a change marks it again.
+        REQUIRE(session.execute("ith.file.save_as", json(R"({"path": "Content/Main.ithmap"})")).hasValue());
+        session.waitIdle();
+        CHECK(editorWindowTitle(session) == "Main - " + project + " - Ironthorn Editor");
+        CHECK(documentTitle(session) == "Main");
+        REQUIRE(session.execute("ith.entity.create").hasValue());
+        CHECK(editorWindowTitle(session) == "Main * - " + project + " - Ironthorn Editor");
+        REQUIRE(session.execute("ith.edit.undo").hasValue());
+        CHECK(editorWindowTitle(session) == "Main - " + project + " - Ironthorn Editor");
+
+        // The project is its directory's last segment, whatever the slashes; for a root or no
+        // directory, none (the editor makes --project absolute, so "." never reaches it).
+        const auto titleFor = [](std::string directory) {
+            const EditorSession other(types(), {.projectDirectory = std::move(directory)});
+            return editorWindowTitle(other);
+        };
+        CHECK(titleFor("Projects/Sample") == "Untitled - Sample - Ironthorn Editor");
+        CHECK(titleFor("C:\\Games\\My Game\\") == "Untitled - My Game - Ironthorn Editor");
+        CHECK(titleFor("/") == "Untitled - Ironthorn Editor");
+        CHECK(titleFor("") == "Untitled - Ironthorn Editor");
+        CHECK(titleFor("C:/") == "Untitled - Ironthorn Editor");
+    }
+
+    TEST_CASE("the main toolbar ends where the dock space starts, so it covers no tab bar") {
+        ShellFixture fixture;
+        // The heights the shell reserves, read inside a frame, where the font size is set.
+        float frameHeight = 0.0f;
+        fixture.ui.frame([&] {
+            fixture.draw();
+            frameHeight = ImGui::GetFrameHeight();
+        });
+        const ImGuiWindow& toolbar = *windowNamed("Main toolbar###ith.main_toolbar");
+        const ImGuiWindow& host = *windowNamed("Dock space###ith.dockspace_host");
+        const ImGuiWindow& status = *windowNamed("Status bar###ith.status_bar");
+        const float expected = frameHeight + ImGui::GetStyle().WindowPadding.y;
+        // Shorter than ImGui's minimum window size, which used to grow it over the dock space.
+        REQUIRE(frameHeight > 0.0f);
+        REQUIRE(expected < ImGui::GetStyle().WindowMinSize.y);
+        CHECK(toolbar.Size.y == expected);
+        CHECK(toolbar.Pos.y + toolbar.Size.y == host.Pos.y);
+        // The right column's tab bars start at or below the toolbar's bottom edge.
+        const PanelRegistry& panels = fixture.session->panels();
+        for (const std::string_view instance : {"ith.outliner", "ith.details"}) {
+            CAPTURE(std::string(instance));
+            const ImGuiWindow& panel = *windowNamed(panelWindowName(panels, instance));
+            REQUIRE(panel.DockNode != nullptr);
+            CHECK(panel.DockNode->Pos.y >= toolbar.Pos.y + toolbar.Size.y);
+        }
+        // The status bar is as tall as reserved, under the dock space and inside the window.
+        CHECK(status.Size.y == frameHeight);
+        CHECK(status.Pos.y == host.Pos.y + host.Size.y);
+        CHECK(status.Pos.y + status.Size.y == static_cast<float>(kHeight));
+    }
+
+    TEST_CASE("the toolbar's transform tool buttons run the tool commands and show the current tool") {
+        ShellFixture fixture;
+        EditorSession& session = *fixture.session;
+        EditorShellState& state = fixture.state;
+        CHECK(state.tools[0].command == "ith.viewport.translate_tool");
+        CHECK(state.tools[1].command == "ith.viewport.rotate_tool");
+        CHECK(state.tools[2].command == "ith.viewport.scale_tool");
+        CHECK(state.tools[0].active);
+        CHECK_FALSE(state.tools[1].active);
+        CHECK_FALSE(state.tools[2].active);
+        CHECK(state.tools[0].tooltip.starts_with("Translate (W)\n"));
+        // Between the Place menu and the play controls.
+        REQUIRE_FALSE(state.toolbar.empty());
+        CHECK(state.place.button.x + state.place.button.width < state.tools[0].rect.x);
+        CHECK(state.tools[0].rect.x + state.tools[0].rect.width < state.tools[1].rect.x);
+        CHECK(state.tools[2].rect.x + state.tools[2].rect.width < state.toolbar.front().rect.x);
+
+        fixture.click(state.tools[1].rect);
+        CHECK(session.viewports().tool() == ViewportTool::Rotate);
+        CHECK(state.lastCommand == "ith.viewport.rotate_tool");
+        CHECK(state.tools[1].active);
+        CHECK_FALSE(state.tools[0].active);
+        // A tool chosen elsewhere (W/E/R, the viewport toolbar) shows too.
+        REQUIRE(session.execute("ith.viewport.scale_tool").hasValue());
+        fixture.frames(1);
+        CHECK(state.tools[2].active);
+        CHECK_FALSE(state.tools[1].active);
+        CHECK_FALSE(session.document().history().canUndo()); // choosing a tool is no edit
+
+        // While an interaction is open the commands can't run, and the buttons say why.
+        {
+            TransactionScope drag = session.document().transactions().begin("Drag");
+            fixture.frames(1);
+            for (const ToolButton& button : state.tools) {
+                CHECK_FALSE(button.enabled);
+            }
+            fixture.click(state.tools[0].rect);
+            CHECK(session.viewports().tool() == ViewportTool::Scale);
+            drag.cancel();
+        }
+        fixture.frames(1);
+        CHECK(state.tools[0].enabled);
+        CHECK(transformToolButtons(session, *fixture.keymap)[2].active);
+    }
+
+    TEST_CASE("the toolbar's layout menu lists the layouts, default first, and loads one through Load Layout") {
+        ShellFixture fixture;
+        EditorSession& session = *fixture.session;
+        EditorShellState& state = fixture.state;
+        // A user layout without the Output Log, then back to the default.
+        REQUIRE(session.execute("ith.window.close_panel", json(R"({"panel": "ith.output_log"})")).hasValue());
+        REQUIRE(session.execute("ith.window.save_layout_as", json(R"({"name": "Test"})")).hasValue());
+        REQUIRE(session.execute("ith.window.reset_layout").hasValue());
+        fixture.frames(2);
+        REQUIRE(isPanelOpen(session.layouts().current(), "ith.output_log"));
+        CHECK(state.layout.enabled);
+        REQUIRE(state.layout.button.width > 0.0f);
+        CHECK(state.layout.items.empty());
+        // At the right end of the toolbar, after the play controls.
+        CHECK(state.layout.button.x > state.toolbar.back().rect.x + state.toolbar.back().rect.width);
+        CHECK(state.layout.button.x + state.layout.button.width >
+              static_cast<float>(kWidth) - ImGui::GetStyle().WindowPadding.x - 2.0f);
+
+        fixture.click(state.layout.button);
+        REQUIRE(state.layout.items.size() == 3);
+        CHECK(state.layout.items[0].label == "Default");
+        CHECK(state.layout.items[1].label == "Test");
+        CHECK(state.layout.items[2].label == "Reset Layout");
+        CHECK(state.layout.button.width == 0.0f); // open
+        fixture.click(state.layout.items[1].rect);
+        CHECK(state.lastCommand == "ith.window.load_layout");
+        CHECK(state.status == session.commands().find("ith.window.load_layout")->displayName);
+        CHECK(session.layouts().name() == "Test");
+        CHECK_FALSE(isPanelOpen(session.layouts().current(), "ith.output_log"));
+        CHECK(state.layout.items.empty());                   // the menu closed
+        CHECK_FALSE(session.document().history().canUndo()); // layouts are no edit
+
+        // Reset Layout at the end goes back to the default.
+        fixture.click(state.layout.button);
+        REQUIRE(state.layout.items.size() == 3);
+        fixture.click(state.layout.items[2].rect);
+        CHECK(state.lastCommand == "ith.window.reset_layout");
+        CHECK(session.layouts().name() == "Default");
+        CHECK(isPanelOpen(session.layouts().current(), "ith.output_log"));
+
+        // Disabled while Load Layout can't run (an interaction is open): a click opens nothing.
+        TransactionScope drag = session.document().transactions().begin("Drag");
+        fixture.frames(1);
+        CHECK_FALSE(state.layout.enabled);
+        fixture.click(state.layout.button);
+        CHECK(state.layout.items.empty());
+        drag.cancel();
+    }
+
+    TEST_CASE("Help > About shows the engine version, its license and every third-party library") {
+        CHECK(kShellMenus.back() == "Help");
+        ShellFixture fixture;
+        fixture.state.openAbout = true;
+        fixture.frames(2);
+        CHECK_FALSE(fixture.state.openAbout);
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(text.find("Ironthorn " + std::string(kEngineVersionString)) != std::string::npos);
+        CHECK(text.find(kEngineLicenseNote) != std::string::npos);
+        REQUIRE_FALSE(thirdPartyNotices().empty());
+        for (const ThirdPartyNotice& notice : thirdPartyNotices()) {
+            CAPTURE(notice.name);
+            CHECK(text.find(notice.name) != std::string::npos);
+            CHECK(text.find(notice.version) != std::string::npos);
+            CHECK(text.find(notice.url) != std::string::npos);
+        }
+        CHECK(text.find("The full license texts") != std::string::npos);
+    }
+}
+
+TEST_SUITE("editor_ui.third_party_notices") {
+    TEST_CASE("the table rows of a Markdown file become notices: links, notes and code spans as plain text") {
+        const std::string markdown =
+            "# Third-party code\r\n"
+            "\r\n"
+            "| Library | Version | License | Used for |\r\n"
+            "|---|---|---|---|\n"
+            "| [Dear ImGui](https://example.com/imgui) (docking branch) | 1.93.0 (`v1.93.0-docking`) | MIT; "
+            "bundled [stb](https://example.com/stb) under MIT | the editor UI |\n"
+            "  | [Lib](https://example.com/lib) | 2.0 | zlib\n"
+            "| [Short](https://example.com/short) | 1.0 |\n"
+            "| [Not a link] text | 1.0 | MIT |\n"
+            "| Plain | 1.0 | MIT |\n"
+            "Text that mentions | [A](b) | in a sentence.\n";
+        const std::vector<ThirdPartyNotice> notices = parseThirdPartyNotices(markdown);
+        REQUIRE(notices.size() == 2);
+        CHECK(notices[0] == ThirdPartyNotice{.name = "Dear ImGui (docking branch)",
+                                             .url = "https://example.com/imgui",
+                                             .version = "1.93.0 (v1.93.0-docking)",
+                                             .license = "MIT; bundled stb under MIT"});
+        // Leading spaces and no closing "|" are fine.
+        CHECK(notices[1] ==
+              ThirdPartyNotice{.name = "Lib", .url = "https://example.com/lib", .version = "2.0", .license = "zlib"});
+        CHECK(parseThirdPartyNotices("").empty());
+        CHECK(parseThirdPartyNotices("| [").empty());
+        CHECK(parseThirdPartyNotices("| [a](b | 1 | 2 |").empty()); // an unclosed link
+    }
+
+    TEST_CASE("the embedded docs/development/third-party.md lists the editor's libraries") {
+        const std::vector<ThirdPartyNotice>& notices = thirdPartyNotices();
+        CHECK(&notices == &thirdPartyNotices()); // parsed once
+        const auto find = [&notices](std::string_view name) -> const ThirdPartyNotice* {
+            for (const ThirdPartyNotice& notice : notices) {
+                if (notice.name == name) {
+                    return &notice;
+                }
+            }
+            return nullptr;
+        };
+        for (const std::string_view name :
+             {"Dear ImGui (docking branch)", "SDL", "Inter", "JetBrains Mono", "Lucide (icon font)", "yyjson", "glm"}) {
+            CAPTURE(std::string(name));
+            CHECK(find(name) != nullptr);
+        }
+        REQUIRE(find("Dear ImGui (docking branch)") != nullptr);
+        CHECK(find("Dear ImGui (docking branch)")->license.starts_with("MIT"));
+        CHECK(find("Inter")->license.starts_with("SIL OFL-1.1"));
+        for (const ThirdPartyNotice& notice : notices) {
+            CAPTURE(notice.name);
+            CHECK(notice.url.starts_with("https://"));
+            CHECK_FALSE(notice.version.empty());
+            CHECK_FALSE(notice.license.empty());
+            CHECK(notice.license.find('`') == std::string::npos);
+            CHECK(notice.license.find("](") == std::string::npos);
+        }
     }
 }

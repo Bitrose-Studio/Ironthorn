@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 ITH_DECLARE_REFLECTION_MODULE(ecs)
@@ -245,6 +246,96 @@ TEST_SUITE("editor_ui.panels") {
         fixture.key(Key::Enter);
         fixture.frames(2);
         CHECK(fixture.transformOf(1).scale == Vec3{1.0f, 3.0f, 1.0f});
+    }
+
+    TEST_CASE("the scale lock keeps the scale's proportions: a drag or a typed axis is one undo entry") {
+        constexpr std::string_view kScale = "ith::LocalTransform.value.scale";
+        PanelFixture fixture;
+        fixture.create(1, "Cube");
+        fixture.frames(3);
+        // Only the scale has a lock, off at first, in its name cell left of the value.
+        CHECK_FALSE(fixture.details.scaleLocked());
+        CHECK_FALSE(fixture.details.scaleLockRect(kTranslation).has_value());
+        CHECK_FALSE(fixture.details.scaleLockRect("ith::LocalTransform.value.rotation").has_value());
+        const std::optional<UiRect> lock = fixture.details.scaleLockRect(kScale);
+        REQUIRE(lock.has_value());
+        const UiRect scale = fixture.value(kScale);
+        CHECK(lock->x + lock->width <= scale.x);
+        CHECK(lock->y >= scale.y - 1.0f);
+        CHECK(lock->y + lock->height <= scale.y + scale.height + 1.0f);
+        const std::size_t start = fixture.entries();
+        fixture.click(lock->centerX(), lock->centerY());
+        CHECK(fixture.details.scaleLocked());
+        CHECK(fixture.entries() == start); // the lock is the panel's, no edit
+
+        // A drag on X scales all three by its factor, as one undo entry.
+        const float x = scale.x + scale.width / 6.0f;
+        const float y = scale.centerY();
+        fixture.press(x, y);
+        fixture.dragTo(x, y, x + 60.0f, y, 6);
+        const Vec3 dragging = fixture.transformOf(1).scale;
+        CHECK(dragging.x > 1.5f); // previewed while the mouse is down
+        CHECK(dragging.y == doctest::Approx(dragging.x));
+        fixture.release(x + 60.0f, y);
+        fixture.frames(2);
+        const Vec3 dragged = fixture.transformOf(1).scale;
+        CHECK(dragged.x > 1.5f);
+        CHECK(dragged.y == doctest::Approx(dragged.x));
+        CHECK(dragged.z == doctest::Approx(dragged.x));
+        CHECK(fixture.entries() == start + 1);
+        REQUIRE(fixture.session.execute("ith.edit.undo").hasValue());
+        CHECK(fixture.transformOf(1).scale == Vec3(1.0f));
+
+        // A number typed into one axis of a non-uniform scale keeps its proportions.
+        const auto setScale = [&fixture](Vec3 value) {
+            const std::array<std::pair<std::string_view, float>, 3> axes{
+                {{"x", value.x}, {"y", value.y}, {"z", value.z}}};
+            for (const auto& [axis, number] : axes) {
+                REQUIRE(fixture.session
+                            .execute("ith.entity.set_property",
+                                     *serialization::parseJson(R"({"ids": [")" + idOf(1).toString() +
+                                                               R"("], "path": "ith::LocalTransform.value.scale.)" +
+                                                               std::string(axis) + R"(", "value": )" +
+                                                               std::to_string(number) + "}"))
+                            .hasValue());
+            }
+            fixture.frames(30); // the next click isn't a double click
+        };
+        const auto typeInto = [&fixture, &scale, y](int axis, std::string_view text) {
+            fixture.click(scale.x + scale.width * (static_cast<float>(axis) * 2.0f + 1.0f) / 6.0f, y);
+            fixture.frames(2);
+            REQUIRE(fixture.ui.ui->wantsTextInput());
+            fixture.step({.type = EventType::TextInput, .text = std::string(text)});
+            fixture.key(Key::Enter);
+            fixture.frames(2);
+        };
+        setScale(Vec3(1.0f, 2.0f, 4.0f));
+        std::size_t before = fixture.entries();
+        typeInto(0, "3");
+        CHECK(fixture.transformOf(1).scale == Vec3(3.0f, 6.0f, 12.0f));
+        CHECK(fixture.entries() == before + 1);
+        REQUIRE(fixture.session.execute("ith.edit.undo").hasValue());
+        CHECK(fixture.transformOf(1).scale == Vec3(1.0f, 2.0f, 4.0f));
+
+        // Zero guard: an axis at zero gives no factor, so only it changes, with no infinity or NaN.
+        setScale(Vec3(0.0f, 2.0f, 4.0f));
+        before = fixture.entries();
+        typeInto(0, "5");
+        CHECK(fixture.transformOf(1).scale == Vec3(5.0f, 2.0f, 4.0f));
+        CHECK(fixture.entries() == before + 1);
+
+        // Unlocked again, one axis changes alone.
+        fixture.frames(30);
+        fixture.click(lock->centerX(), lock->centerY());
+        CHECK_FALSE(fixture.details.scaleLocked());
+        fixture.frames(30);
+        typeInto(1, "7");
+        CHECK(fixture.transformOf(1).scale == Vec3(5.0f, 7.0f, 4.0f));
+
+        // With nothing selected no scale row is drawn, so the last frame has no lock toggle.
+        REQUIRE(fixture.session.execute("ith.edit.select_none").hasValue());
+        fixture.frames(2);
+        CHECK_FALSE(fixture.details.scaleLockRect(kScale).has_value());
     }
 
     TEST_CASE("Details labels its add button Add Component") {

@@ -38,6 +38,8 @@ ith_add_module(editor_ui
         PlayIndicators.cpp
         Theme.h
         Theme.cpp
+        ThirdPartyNotices.h
+        ThirdPartyNotices.cpp
         ViewportPanel.h
         ViewportPanel.cpp
         ViewportShaders.h
@@ -77,6 +79,25 @@ foreach(shader IN ITEMS EditorUi Shapes Grid)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderSource.inl.in"
         "${PROJECT_BINARY_DIR}/generated/editor_ui/${shader}ShaderSource.inl" @ONLY)
 endforeach()
+
+# docs/development/third-party.md, the one list of the third-party software, as the bytes of
+# generated/editor_ui/ThirdPartyMarkdown.inl for Help > About (ThirdPartyNotices.h). Bytes, not a
+# string literal: MSVC limits a literal's length. CMake configures again when the file changes.
+# Configuring the editor therefore reads docs/development/third-party.md: a missing or empty file
+# stops the configure step.
+set(ith_third_party_doc "${PROJECT_SOURCE_DIR}/docs/development/third-party.md")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ith_third_party_doc}")
+if(NOT EXISTS "${ith_third_party_doc}")
+    message(FATAL_ERROR "editor_ui embeds ${ith_third_party_doc} for Help > About, but it does not exist")
+endif()
+file(READ "${ith_third_party_doc}" ith_third_party_hex HEX)
+if(ith_third_party_hex STREQUAL "")
+    message(FATAL_ERROR "editor_ui embeds ${ith_third_party_doc} for Help > About, but it is empty")
+endif()
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "'\\\\x\\1'," ITH_THIRD_PARTY_BYTES "${ith_third_party_hex}")
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/editor_ui/ThirdPartyMarkdown.inl"
+    CONTENT "// Generated from docs/development/third-party.md by the build. Do not edit.\nconstexpr char kMarkdown[] = {@ITH_THIRD_PARTY_BYTES@};\n"
+    @ONLY)
 
 # The editor fonts and their licences, copied to fonts/ next to the executables of every
 # configuration (EditorUiDesc::fontDirectory), as the engine configuration is copied to Config/.

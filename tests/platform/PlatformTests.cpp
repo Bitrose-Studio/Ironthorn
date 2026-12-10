@@ -118,6 +118,18 @@ TEST_CASE("A window reports its size, pixel size and display scale") {
     }
 }
 
+TEST_CASE("A window's title starts as created and changes with setTitle, in UTF-8") {
+    ith::Platform platform = createHeadless();
+    ith::Window window = createWindow(platform, {.title = "Test"});
+    CHECK(window.title() == "Test");
+    // "Level * - Café - Ironthorn Editor", with an e acute.
+    const std::string title = "Level * - Caf\xC3\xA9 - Ironthorn Editor";
+    REQUIRE(window.setTitle(title).hasValue());
+    CHECK(window.title() == title);
+    REQUIRE(window.setTitle("").hasValue());
+    CHECK(window.title().empty());
+}
+
 TEST_CASE("Windows have distinct ids and moving one transfers it") {
     ith::Platform platform = createHeadless();
     ith::Window first = createWindow(platform);

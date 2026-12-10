@@ -1,5 +1,6 @@
 // A golden screenshot of the editor shell in the default layout (ADR-0029 rule 18, ADR-0040 rule 19):
-// the main menu bar, the engine's Default layout (an empty central area, as the Viewport panel is
+// the main menu bar, the main toolbar (Place, the transform tools, Play and Simulate, the layout
+// menu), the engine's Default layout (an empty central area, as the Viewport panel is
 // not registered here, and the Output Log, empty, below it; the Outliner above Details on the right,
 // both of the empty level, the Outliner with its "Untitled" level row; each tab with its panel's icon)
 // and the status bar over an untitled level, 1280 x 720 at display scale 1,
