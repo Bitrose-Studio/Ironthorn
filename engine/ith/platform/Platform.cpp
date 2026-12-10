@@ -1117,8 +1117,11 @@ TimeOfDay localTimeOfDay(std::chrono::system_clock::time_point time) noexcept {
     using std::chrono::nanoseconds;
     using std::chrono::system_clock;
     // SDL_Time is 64-bit nanoseconds since 1970 (SDL_MIN_TIME to SDL_MAX_TIME): clamp before
-    // converting, so a time outside it can't overflow.
-    constexpr auto kLowest = std::chrono::duration_cast<system_clock::duration>(nanoseconds(SDL_MIN_TIME));
+    // converting, so a time outside it can't overflow. The lower bound keeps one second of
+    // headroom: for a negative time SDL_TimeToDateTime steps back up to a second before
+    // converting, which would overflow at SDL_MIN_TIME. Positive times are not adjusted.
+    constexpr auto kLowest =
+        std::chrono::duration_cast<system_clock::duration>(nanoseconds(SDL_MIN_TIME + SDL_NS_PER_SECOND));
     constexpr auto kHighest = std::chrono::duration_cast<system_clock::duration>(nanoseconds(SDL_MAX_TIME));
     const auto sinceEpoch =
         std::chrono::duration_cast<nanoseconds>(std::clamp(time.time_since_epoch(), kLowest, kHighest));
