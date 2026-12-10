@@ -16,7 +16,7 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0009](0009-rhi.md) | Rendering hardware interface over Vulkan and Direct3D 12 | Accepted, amended by [0021](0021-rhi-device-structure-and-backend-modules.md), [0044](0044-gpu-profiling-zones.md) |
 | [0010](0010-serialization.md) | Serialization formats and versioning | Accepted, amended by [0020](0020-serialization-rules-completed.md) |
 | [0011](0011-shader-language-and-pipeline.md) | Shader language and pipeline | Accepted, amended by [0023](0023-build-time-shaders-for-samples-and-tests.md) |
-| [0012](0012-windowing-and-event-loop.md) | Windowing and the platform event loop | Accepted, amended by [0025](0025-job-system.md), [0027](0027-input-rules-completed.md) |
+| [0012](0012-windowing-and-event-loop.md) | Windowing and the platform event loop | Accepted, amended by [0025](0025-job-system.md), [0027](0027-input-rules-completed.md), [0057](0057-platform-local-time-of-day.md) |
 | [0013](0013-input.md) | Input: events, state, routing and consumption | Accepted, amended by [0027](0027-input-rules-completed.md), [0053](0053-play-in-editor-and-simulate.md) |
 | [0014](0014-ecs-storage-and-world.md) | ECS storage and the world | Accepted, amended by [0030](0030-ecs-hooks-registration-and-immutable-components.md), [0031](0031-ecs-hierarchy-enabled-state-and-transform-propagation.md), [0032](0032-entity-references-stable-ids-and-world-copy.md), [0053](0053-play-in-editor-and-simulate.md) |
 | [0015](0015-asset-identity-and-reimport.md) | Asset identity and non-destructive reimport | Accepted, amended by [0024](0024-asset-document-envelope-and-extension.md), [0033](0033-reflection-property-paths-and-patches.md), [0034](0034-level-documents.md), [0049](0049-editor-content-browser-v1.md), [0050](0050-editor-content-browser-browse-slice-as-built.md) |
@@ -61,6 +61,7 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0054](0054-play-in-editor-as-built.md) | Play In Editor as built (amends 0027, 0033, 0037, 0053) | Accepted |
 | [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) | Editor viewport rotate and scale gizmos (amends 0042, 0048) | Accepted, amended by [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) |
 | [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) | Editor viewport rotate and scale gizmos as built (amends 0055) | Accepted |
+| [0057](0057-platform-local-time-of-day.md) | Platform local time of day (amends 0012) | Accepted |
 
 ## Planned
 

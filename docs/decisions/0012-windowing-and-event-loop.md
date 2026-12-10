@@ -1,7 +1,8 @@
 # ADR-0012: Windowing and the platform event loop
 
 - **Status:** Accepted
-- **Amended by:** [ADR-0025](0025-job-system.md), [ADR-0027](0027-input-rules-completed.md)
+- **Amended by:** [ADR-0025](0025-job-system.md), [ADR-0027](0027-input-rules-completed.md),
+  [ADR-0057](0057-platform-local-time-of-day.md)
 - **Date:** 2026-11-20
 - **Related:** [ADR-0001](0001-cpp-language-and-safety-rules.md) (no exceptions, no RTTI),
   [ADR-0004](0004-modules-and-layering.md) (`platform` layer, no third-party types in public
