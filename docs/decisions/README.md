@@ -63,6 +63,7 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) | Editor viewport rotate and scale gizmos as built (amends 0055) | Accepted |
 | [0057](0057-platform-local-time-of-day.md) | Platform local time of day (amends 0012) | Accepted |
 | [0058](0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md) | Editor viewport Show menu, axis triad and Place menu as built (amends 0042, 0045) | Accepted |
+| [0059](0059-prefabs-follow-the-p2-exit-gate.md) | Prefabs with overrides follow the P2 exit gate | Accepted |
 
 ## Planned
 
