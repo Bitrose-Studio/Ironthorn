@@ -1,0 +1,45 @@
+{
+  "format": "ith.automation_script",
+  "version": 1,
+  "data": {
+    "steps": [
+      {"command": "ith.query.document", "expect": {"path": "", "entities": 0, "dirty": false}},
+      {"command": "ith.file.new_level"},
+      {"command": "ith.query.document", "expect": {"path": "", "entities": 0, "dirty": false}},
+      {"command": "ith.entity.create", "args": {"id": "00000000-0000-00ed-0000-0000000000a1", "label": "Floor",
+       "components": {"ith::ShapeRenderer": {"shape": "Plane", "color": {"x": 0.5, "y": 0.5, "z": 0.5}}}}},
+      {"command": "ith.entity.set_property", "args": {"ids": ["00000000-0000-00ed-0000-0000000000a1"],
+       "path": "ith::LocalTransform.value.scale", "value": {"x": 8, "y": 1, "z": 8}}},
+      {"command": "ith.entity.create", "args": {"id": "00000000-0000-00ed-0000-0000000000a2", "label": "Table",
+       "components": {"ith::ShapeRenderer": {"shape": "Cube"}}}},
+      {"command": "ith.entity.set_property", "args": {"ids": ["00000000-0000-00ed-0000-0000000000a2"],
+       "path": "ith::LocalTransform.value.translation", "value": {"x": 2, "y": 0.5, "z": -1}}},
+      {"command": "ith.entity.set_property", "args": {"ids": ["00000000-0000-00ed-0000-0000000000a2"],
+       "path": "ith::ShapeRenderer.color", "value": {"x": 0.75, "y": 0.5, "z": 0.25}}},
+      {"command": "ith.entity.create", "args": {"id": "00000000-0000-00ed-0000-0000000000a3", "label": "Lamp",
+       "components": {"ith::LocalTransform": {"value": {"translation": {"x": 2, "y": 1.5, "z": -1}}},
+                      "ith::ShapeRenderer": {"shape": "Sphere", "color": {"x": 1, "y": 1, "z": 0.5}}}}},
+      {"command": "ith.edit.rename", "args": {"id": "00000000-0000-00ed-0000-0000000000a3", "label": "Desk lamp"}},
+      {"command": "ith.entity.attach", "args": {"ids": ["00000000-0000-00ed-0000-0000000000a3"], "parent": "00000000-0000-00ed-0000-0000000000a2"}},
+
+      {"command": "ith.query.document", "expect": {"entities": 3, "dirty": true}},
+      {"command": "ith.query.entity", "args": {"id": "00000000-0000-00ed-0000-0000000000a1"},
+       "expect": {"label": "Floor", "parent": null, "children": [],
+                  "components": {"ith::LocalTransform": {"value": {"translation": {"x": 0, "y": 0, "z": 0}, "scale": {"x": 8, "y": 1, "z": 8}}},
+                                 "ith::ShapeRenderer": {"shape": "Plane", "color": {"x": 0.5, "y": 0.5, "z": 0.5}}}}},
+      {"command": "ith.query.entity", "args": {"id": "00000000-0000-00ed-0000-0000000000a2"},
+       "expect": {"label": "Table", "parent": null, "children": ["00000000-0000-00ed-0000-0000000000a3"],
+                  "components": {"ith::LocalTransform": {"value": {"translation": {"x": 2, "y": 0.5, "z": -1}, "scale": {"x": 1, "y": 1, "z": 1}}},
+                                 "ith::ShapeRenderer": {"shape": "Cube", "color": {"x": 0.75, "y": 0.5, "z": 0.25}}}}},
+      {"command": "ith.query.entity", "args": {"id": "00000000-0000-00ed-0000-0000000000a3"},
+       "expect": {"label": "Desk lamp", "parent": "00000000-0000-00ed-0000-0000000000a2", "children": [],
+                  "components": {"ith::LocalTransform": {"value": {"translation": {"x": 0, "y": 1, "z": 0}, "scale": {"x": 1, "y": 1, "z": 1}}},
+                                 "ith::ShapeRenderer": {"shape": "Sphere", "color": {"x": 1, "y": 1, "z": 0.5}}}}},
+
+      {"command": "ith.file.save_as", "args": {"path": "Content/Levels/ExitGate.ithmap"}},
+      {"wait": "idle"},
+      {"command": "ith.query.document",
+       "expect": {"path": "Content/Levels/ExitGate.ithmap", "entities": 3, "dirty": false, "saving": false, "lastError": null}}
+    ]
+  }
+}

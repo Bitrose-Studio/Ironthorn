@@ -35,7 +35,8 @@ add_dependencies(ironthorn_editor ith_engine_config ith_editor_fonts)
 # runs the layout script tests/editor_core/scripts/layouts.json, the viewport script
 # tests/editor_core/scripts/viewport.json, the Content Browser script
 # tests/editor_core/scripts/content_browser.json and the Play In Editor script
-# tests/editor_core/scripts/play_in_editor.json in the same project.
+# tests/editor_core/scripts/play_in_editor.json in the same project; and the editor_exit_gate tests
+# build, save, quit, relaunch, reopen and play a scene in a project of their own.
 # Once on the null device, and once on the software GPU (WARP, lavapipe; label gpu), which
 # compiles and draws the UI shader for real; without a Vulkan driver the latter falls back to the
 # null device. Not in Release: editor applications aren't built there.
@@ -99,5 +100,41 @@ if(IRONTHORN_BUILD_TESTS)
             DEPENDS editor_automation_${backend}_viewport)
         set_tests_properties(editor_automation_${backend}_play PROPERTIES
             DEPENDS editor_automation_${backend}_content)
+
+        # The editor across a quit and a relaunch: one editor process builds a scene in a new level
+        # and saves it (tests/editor/exit_gate_build_save.json) and exits; a second one, started
+        # afresh on the same project and user folder, opens the level, checks every entity, name,
+        # property and parent, plays it, and checks that stopping leaves the level as it was
+        # (tests/editor/exit_gate_reopen_play.json). Its own empty project per backend and
+        # configuration, so no other run can write it; the second run requires the first one as a
+        # fixture, so it never runs on a level the first one didn't save.
+        set(gate "${CMAKE_CURRENT_BINARY_DIR}/exit_gate_${backend}_$<CONFIG>")
+        add_test(NAME editor_exit_gate_${backend}_clean
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${gate}"
+            CONFIGURATIONS Debug RelWithDebInfo)
+        add_test(NAME editor_exit_gate_${backend}_project
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${gate}/Project/Content"
+            CONFIGURATIONS Debug RelWithDebInfo)
+        set_tests_properties(editor_exit_gate_${backend}_clean editor_exit_gate_${backend}_project PROPERTIES
+            LABELS "${labels}"
+            FIXTURES_SETUP editor_exit_gate_project_${backend})
+        set_tests_properties(editor_exit_gate_${backend}_project PROPERTIES DEPENDS editor_exit_gate_${backend}_clean)
+        add_test(NAME editor_exit_gate_${backend}_build_save
+            COMMAND ironthorn_editor --project "${gate}/Project" --user-dir "${gate}/User"
+                --automation "${PROJECT_SOURCE_DIR}/tests/editor/exit_gate_build_save.json" ${arguments}
+            CONFIGURATIONS Debug RelWithDebInfo)
+        add_test(NAME editor_exit_gate_${backend}_reopen_play
+            COMMAND ironthorn_editor --project "${gate}/Project" --user-dir "${gate}/User"
+                --automation "${PROJECT_SOURCE_DIR}/tests/editor/exit_gate_reopen_play.json" ${arguments}
+            CONFIGURATIONS Debug RelWithDebInfo)
+        set_tests_properties(editor_exit_gate_${backend}_build_save editor_exit_gate_${backend}_reopen_play PROPERTIES
+            LABELS "${labels}"
+            ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen"
+            TIMEOUT 300)
+        set_tests_properties(editor_exit_gate_${backend}_build_save PROPERTIES
+            FIXTURES_REQUIRED editor_exit_gate_project_${backend}
+            FIXTURES_SETUP editor_exit_gate_level_${backend})
+        set_tests_properties(editor_exit_gate_${backend}_reopen_play PROPERTIES
+            FIXTURES_REQUIRED "editor_exit_gate_project_${backend};editor_exit_gate_level_${backend}")
     endforeach()
 endif()

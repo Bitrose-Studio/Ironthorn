@@ -1141,6 +1141,27 @@ and 1 when it failed.
   project; the last one leaves a Simulate session running, so the editor ticks it for 30 frames,
   drawing the toolbar, the chip and the play viewport, and stops it at exit.
   Never on a desktop. Not in Release, where the editor isn't built.
+- `editor_exit_gate_null_*` and `editor_exit_gate_gpu_*` (same labels and devices): a scene
+  built, saved, and played after a quit and a relaunch, with no file written by hand. Two editor
+  processes run one after the other on the same project and user folder, which `_clean` and
+  `_project` create empty, one per backend and configuration (`exit_gate_<backend>_<config>` in
+  the build tree), so no other test writes it:
+  - `_build_save` runs `tests/editor/exit_gate_build_save.json`: a new level, three entities with
+    shapes made with `ith.entity.create`, their transform and colour set with
+    `ith.entity.set_property`, one renamed and one attached to another, then Save As
+    `Content/Levels/ExitGate.ithmap`. It checks
+    the scene before it saves and the clean document after the save.
+  - `_reopen_play` runs `tests/editor/exit_gate_reopen_play.json`. It starts on an empty untitled
+    level and opens the saved one. It then checks the entity count, an empty history, and every
+    entity's label, parent, children, transform and shape. Next it plays paused and steps a fixed
+    time. A property is changed in the game world and the editor world is checked to be without
+    it. Stop then leaves the level clean, with an empty history and the same values.
+
+  The second run requires the first as a CTest fixture, so it never runs when the save failed.
+  "Quit" here is the automation run ending, which takes the same `finishSession` path as a window
+  close; the close request with its unsaved-changes guard isn't exercised.
+  `expect` matches a subset, so the checks name every value the first run set but can't prove
+  that a reopened entity has no component beyond them.
 - `editor_ui_gpu` (label `gpu`, built with the shader compiler): a golden screenshot of the
   shell in the Default layout (menu bar; the main toolbar with Place, Play and Simulate; the Outliner,
   with its "Untitled" level row, above Details on the right and the Output Log under the empty

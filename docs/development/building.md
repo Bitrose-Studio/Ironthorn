@@ -260,6 +260,11 @@ leg gets the display packages. Formatting and clang-tidy run only in the Windows
   `gpu` for the second): `ironthorn_editor` on the `offscreen` driver runs
   `tests/editor/open_edit_save_reopen.json` in a fresh project and exits 0, on the null device and
   on the software GPU. Not in `Release`, where the editor isn't built.
+- The editor's quit and relaunch run as `editor_exit_gate_null_*` and `editor_exit_gate_gpu_*`:
+  `_build_save` builds a scene in a new level and saves it, then exits; `_reopen_play` starts a
+  second editor on the same project, reopens the level, checks it and plays it. Each backend and
+  configuration has its own project, created empty by the `_clean` and `_project` tests
+  ([editor UI guide](editor-ui.md#tests)).
 - `editor_ui_gpu` (label `gpu`) compares a golden screenshot of the editor shell on WARP and
   lavapipe, stored as binary PPM with Git LFS ([editor UI guide](editor-ui.md#tests)).
 - Tests that need a GPU carry the `gpu` label. Skip them with `-ExcludeLabel gpu`
