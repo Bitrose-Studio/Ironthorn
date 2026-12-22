@@ -437,7 +437,8 @@ flags and the selected viewport are session state and are not saved. Follow-up: 
 entries of levels that no longer exist.
 
 The Viewport commands are those of [ADR-0042](../decisions/0042-editor-viewport.md) rule 29 and
-`ith.viewport.toggle_grid`, added after that ADR; their keys are bound in `Keymap.json`. Those that
+`ith.viewport.toggle_grid` of [ADR-0058](../decisions/0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md);
+the keys in the table are bound in `Keymap.json`, and `set_snap` and `toggle_grid` have none. Those that
 take a `"viewport"` argument use `ith::kDefaultViewport` (`ith.viewport.1`) when it is left out.
 
 | Id | Key | Kind | What it does |
@@ -449,7 +450,7 @@ take a `"viewport"` argument use `ith::kDefaultViewport` (`ith.viewport.1`) when
 | `ith.viewport.toggle_gizmo_space` | Ctrl + Grave | Action | World ↔ local; Ctrl + Grave works in every tool, Scale included; returns `{"space": ...}` |
 | `ith.viewport.set_snap` | | Action | Sets one tool's snapping (below); returns `{"tool", "enabled", "step"}` |
 | `ith.viewport.game_view` | G | Action | Toggles the game-view flag of `"viewport"` |
-| `ith.viewport.toggle_grid` | | Action | Toggles the grid of `"viewport"` (on at first); returns `{"viewport", "grid"}`. Added after ADR-0042 |
+| `ith.viewport.toggle_grid` | | Action | Toggles the grid of `"viewport"` (on at first); returns `{"viewport", "grid"}` ([ADR-0058](../decisions/0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md)) |
 | `ith.viewport.immersive` | F11 | Action | Registered; disabled with the reason "not in P2" |
 
 `ith.viewport.set_snap` takes `"tool"` (`"translate"`, the default, so scripts written before

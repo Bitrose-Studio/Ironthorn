@@ -46,10 +46,10 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0039](0039-file-system-windows-read-retry-measured.md) | File system: Windows read retry after a replace, measured (amends 0038) | Accepted |
 | [0040](0040-editor-docking-panels-and-layouts.md) | Editor docking, panels and layouts (amends 0029) | Accepted |
 | [0041](0041-editor-amendments-after-outliner-and-details.md) | Editor amendments after the Outliner and Details (amends 0035, 0037) | Accepted |
-| [0042](0042-editor-viewport.md) | Editor world and viewport (amends 0029, 0037) | Accepted, amended by [0043](0043-editor-ui-user-texture-state.md), [0045](0045-editor-viewport-amendments-after-the-viewport-panel.md), [0046](0046-editor-viewport-horizontal-field-of-view.md), [0047](0047-editor-viewport-picking-as-built.md), [0048](0048-editor-viewport-translate-gizmo-as-built.md), [0053](0053-play-in-editor-and-simulate.md), [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) |
+| [0042](0042-editor-viewport.md) | Editor world and viewport (amends 0029, 0037) | Accepted, amended by [0043](0043-editor-ui-user-texture-state.md), [0045](0045-editor-viewport-amendments-after-the-viewport-panel.md), [0046](0046-editor-viewport-horizontal-field-of-view.md), [0047](0047-editor-viewport-picking-as-built.md), [0048](0048-editor-viewport-translate-gizmo-as-built.md), [0053](0053-play-in-editor-and-simulate.md), [0055](0055-editor-viewport-rotate-and-scale-gizmos.md), [0058](0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md) |
 | [0043](0043-editor-ui-user-texture-state.md) | Editor UI user textures: the renderer owns the import state (amends 0042) | Accepted, amended by [0045](0045-editor-viewport-amendments-after-the-viewport-panel.md) |
 | [0044](0044-gpu-profiling-zones.md) | GPU profiling zones (amends 0007, 0009) | Accepted |
-| [0045](0045-editor-viewport-amendments-after-the-viewport-panel.md) | Editor viewport amendments after the Viewport panel (amends 0042, 0043) | Accepted, amended by [0046](0046-editor-viewport-horizontal-field-of-view.md), [0047](0047-editor-viewport-picking-as-built.md) |
+| [0045](0045-editor-viewport-amendments-after-the-viewport-panel.md) | Editor viewport amendments after the Viewport panel (amends 0042, 0043) | Accepted, amended by [0046](0046-editor-viewport-horizontal-field-of-view.md), [0047](0047-editor-viewport-picking-as-built.md), [0058](0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md) |
 | [0046](0046-editor-viewport-horizontal-field-of-view.md) | Editor viewport horizontal field of view (amends 0042, 0045) | Accepted |
 | [0047](0047-editor-viewport-picking-as-built.md) | Editor viewport picking as built (amends 0042, 0045) | Accepted, amended by [0048](0048-editor-viewport-translate-gizmo-as-built.md) |
 | [0048](0048-editor-viewport-translate-gizmo-as-built.md) | Editor viewport translate gizmo as built (amends 0037, 0042, 0047) | Accepted, amended by [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) |
@@ -62,6 +62,7 @@ next number. An accepted ADR is changed only by a new ADR that supersedes it.
 | [0055](0055-editor-viewport-rotate-and-scale-gizmos.md) | Editor viewport rotate and scale gizmos (amends 0042, 0048) | Accepted, amended by [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) |
 | [0056](0056-editor-viewport-rotate-and-scale-gizmos-as-built.md) | Editor viewport rotate and scale gizmos as built (amends 0055) | Accepted |
 | [0057](0057-platform-local-time-of-day.md) | Platform local time of day (amends 0012) | Accepted |
+| [0058](0058-editor-viewport-show-menu-axis-triad-and-place-menu-as-built.md) | Editor viewport Show menu, axis triad and Place menu as built (amends 0042, 0045) | Accepted |
 
 ## Planned
 
