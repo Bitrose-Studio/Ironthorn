@@ -12,6 +12,12 @@
 // Save Layout As dialog. A command that can't run now is shown disabled with its reason as the
 // tooltip; one that fails reports its error in the status bar.
 //
+// A menu item runs its command without arguments, as a user's gesture (CommandRegistry::invoke);
+// a command that needs input gets it through its prompt. The File commands' prompts
+// (registerFilePrompts, FileDialogs.h) open the shell's dialogs: Open Level, Save Level As, and the unsaved-changes
+// question before New Level and Open Level; the dialogs then run the commands with arguments.
+// Commands that only scripts can use (ith.selection.set) are in no menu.
+//
 // The main toolbar, a strip under the menu bar over the whole window, holds, left to right, the
 // Place menu, the transform tool buttons (transformToolButtons), the Play In Editor controls
 // (docs/specs/play-in-editor.md 3.2; playToolbarControls), and at its right end the layout menu.
@@ -38,6 +44,7 @@
 // whose panel is closed, the shell opens it, once per session.
 
 #include "ith/editor_ui/EditorUi.h"
+#include "ith/editor_ui/FileDialogs.h"
 #include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/Theme.h"
 #include "ith/foundation/Expected.h"
@@ -122,6 +129,12 @@ struct PlayToolbarControl {
     UiRect rect;
 };
 
+// One command item of the File or Edit menu as the last frame drew it.
+struct MenuItemRect {
+    std::string command;
+    UiRect rect;
+};
+
 // The main toolbar's Place menu as the last frame drew it.
 struct PlaceMenu {
     // Whether it can be opened: ith.entity.create can run now.
@@ -159,6 +172,13 @@ struct EditorShellState {
     LayoutMenu layout;
     // Open the About dialog on the next frame (Help > About Ironthorn).
     bool openAbout = false;
+    // The File menu's dialogs (FileDialogs.h), opened by the prompts registerFilePrompts sets.
+    OpenLevelDialog openLevel;
+    SaveLevelDialog saveLevel;
+    UnsavedQuestion unsaved;
+    // The command items of the open File or Edit menu as the last frame drew them; empty while
+    // neither is open.
+    std::vector<MenuItemRect> menuItems;
 };
 
 // The transform tool buttons of the main toolbar, left to right: Translate, Rotate and Scale, the

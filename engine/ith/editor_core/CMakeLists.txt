@@ -50,6 +50,8 @@ ith_add_module(editor_core
         Keymap.h
         Keymap.cpp
         LayoutCommands.cpp
+        LevelFiles.h
+        LevelFiles.cpp
         LayoutSession.h
         LayoutSession.cpp
         OutlinerModel.h

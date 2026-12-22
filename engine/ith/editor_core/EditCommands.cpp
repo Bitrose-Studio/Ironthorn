@@ -187,7 +187,7 @@ void addSelectionCommands(CommandRegistry& registry) {
         .id = "ith.selection.set",
         .displayName = "Select",
         .tooltip = "Change the selection: replace it, or add, toggle or remove entities",
-        .category = "Edit",
+        .category = "Selection", // no menu: clicks and scripts give its entities
         .kind = CommandKind::Action,
         .execute = &setSelectionCommand,
     });

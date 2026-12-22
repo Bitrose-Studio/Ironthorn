@@ -81,11 +81,11 @@ Built-in commands:
 | `ith.edit.delete` | `ids` | Delete; other children are detached in place |
 | `ith.edit.delete_with_children` | `ids` | Delete with the whole subtree |
 | `ith.edit.duplicate` | `ids` | Copies with new ids, each right after its original; they become the selection. Children are copied only when selected too; references between the copied entities (a selected child's parent) point at the copies. Returns `{"ids"}` |
-| `ith.selection.set` | `entities`, `mode` (`replace`, `add`, `toggle`, `remove`) | Change the selection |
+| `ith.selection.set` | `entities`, `mode` (`replace`, `add`, `toggle`, `remove`) | Change the selection. Category "Selection", so it is in no menu: it needs its entities, which clicks and scripts give |
 | `ith.edit.select_all`, `ith.edit.select_none` | | Select every entity in Outliner order, or none |
 | `ith.file.new_level` | `unsaved` | An empty, untitled level |
 | `ith.file.open_level` | `path` or `id`, `unsaved` | Open a level file, by path or by asset id; finishes in the background |
-| `ith.file.save`, `ith.file.save_as` | `path` (Save As) | Save the level; the write finishes in the background. Save As replaces an existing file without asking (the dialog asks), gives the level a new id on a new path and takes an overwritten level's id (see Level files) |
+| `ith.file.save`, `ith.file.save_as` | `path` (Save As) | Save the level; the write finishes in the background, making missing folders. Save As replaces an existing file without asking (the dialog asks), gives the level a new id on a new path and takes an overwritten level's id (see Level files) |
 | `ith.query.document` | | `path`, `levelId`, `dirty`, `saving`, `opening`, `playing`, `entities`, `lastError` |
 | `ith.query.selection` | `world` | `entities`, `primary` |
 | `ith.query.entity` | `id`, `world` | `label`, `parent`, `children` and `components` (JSON, entities as stable ids) |
@@ -1087,6 +1087,17 @@ Shortcuts and menus call `registry.invoke(session, id)`, a user's gesture. It ru
 checks, then its prompt, which starts gathering the input (inline rename) and later runs the
 command with its arguments. A prompt that returns false, or no prompt at all, runs the command
 without arguments. Automation calls `execute` with arguments and never prompts.
+
+The prompts set today: Rename (the Outliner's inline rename), `ith.content.open` (the Content
+Browser's unsaved-changes question), Keep Simulation Changes (its notice), and the File commands
+(`editor_ui`'s `registerFilePrompts`: the Open Level and Save Level As dialogs, and the
+unsaved-changes question before New Level; see the editor UI guide's File dialogs). Their rules
+without UI are in `LevelFiles.h`: `levelSavePath(folder, name)` builds the path Save Level As passes
+to `ith.file.save_as` ("Content/Levels" and "Main" give "Content/Levels/Main.ithmap"; it refuses
+an empty name, a folder outside Content and names `checkContentName` refuses, with the reason the
+dialog shows), and `findLevels(assets, search)` lists the asset database's levels whose path holds
+the search, ignoring ASCII case, sorted by path. A command that
+a gesture can't give its arguments, such as `ith.selection.set`, belongs in no menu.
 
 ## Panels and layouts
 

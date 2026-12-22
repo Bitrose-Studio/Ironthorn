@@ -11,8 +11,10 @@
 #include "ith/editor_core/PlaySession.h"
 #include "ith/editor_core/Viewports.h"
 #include "ith/editor_ui/DockLayout.h"
+#include "ith/editor_ui/FileDialogs.h"
 #include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/PlayIndicators.h"
+#include "ith/editor_ui/ShellSupport.h"
 #include "ith/editor_ui/ThirdPartyNotices.h"
 #include "ith/file_system/Path.h"
 #include "ith/foundation/Assert.h"
@@ -33,6 +35,9 @@
 namespace ith {
 namespace {
 
+using detail::argsWith;
+using detail::rectOfItem;
+
 ITH_LOG_CATEGORY(Play);
 
 // The title of the About dialog and of its item in the Help menu.
@@ -40,12 +45,11 @@ constexpr std::string_view kAboutTitle = "About Ironthorn";
 
 // Where the built-in commands appear in their menus, as in Unreal's editor; other commands of a
 // menu's category follow by id.
-constexpr std::array<std::string_view, 13> kMenuOrder = {
+constexpr std::array<std::string_view, 12> kMenuOrder = {
     "ith.file.new_level", "ith.file.open_level", "ith.file.save",
     "ith.file.save_as",   "ith.edit.undo",       "ith.edit.redo",
     "ith.edit.duplicate", "ith.edit.delete",     "ith.edit.delete_with_children",
     "ith.edit.rename",    "ith.edit.select_all", "ith.edit.select_none",
-    "ith.selection.set",
 };
 
 // The command of the status bar's Content Drawer button.
@@ -90,18 +94,6 @@ std::size_t menuRank(std::string_view id) {
 ImVec4 toImGui(ThemeColor color) {
     const std::array<float, 4> channels = srgbColor(color);
     return {channels[0], channels[1], channels[2], channels[3]};
-}
-
-UiRect rectOfItem() {
-    const ImVec2 min = ImGui::GetItemRectMin();
-    const ImVec2 max = ImGui::GetItemRectMax();
-    return {.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
-}
-
-serialization::Value argsWith(std::string_view key, std::string_view value) {
-    serialization::Value args = serialization::Value::object();
-    args.set(std::string(key), serialization::Value::string(std::string(value)));
-    return args;
 }
 
 // A toolbar control's tooltip: `label` with the first chord the keymap binds to `command`, then the
@@ -167,7 +159,10 @@ void drawMenuItem(EditorSession& session, const Keymap& keymap, EditorShellState
     const std::vector<Chord> chords = keymap.chordsOf(id);
     const std::string shortcut = chords.empty() ? std::string() : chordLabel(chords.front());
     const Expected<void> enabled = session.commands().canExecute(session, id);
-    if (ImGui::MenuItem(label.c_str(), shortcut.empty() ? nullptr : shortcut.c_str(), false, enabled.hasValue())) {
+    const bool chosen =
+        ImGui::MenuItem(label.c_str(), shortcut.empty() ? nullptr : shortcut.c_str(), false, enabled.hasValue());
+    state.menuItems.push_back({.command = std::string(id), .rect = rectOfItem()});
+    if (chosen) {
         runMenuCommand(session, id, state);
     }
     const std::string& tooltip = enabled ? command->tooltip : enabled.error().message;
@@ -801,6 +796,7 @@ KeepChangesPrompt::KeepChangesPrompt(EditorSession& session, EditorShellState& s
 
 void drawEditorShell(EditorSession& session, const Keymap& keymap, EditorShellState& state, DockLayout& dock) {
     showPlayViewport(session, state);
+    state.menuItems.clear();
     if (ImGui::BeginMainMenuBar()) {
         for (const std::string_view menu : kShellMenus) {
             const std::string name(menu);
@@ -818,6 +814,7 @@ void drawEditorShell(EditorSession& session, const Keymap& keymap, EditorShellSt
         ImGui::EndMainMenuBar();
     }
     drawSaveLayoutDialog(session, state);
+    drawFileDialogs(session, state);
     drawAboutDialog(state);
     const float statusHeight = ImGui::GetFrameHeight();
     const float toolbarHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y;

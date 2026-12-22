@@ -709,6 +709,9 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     shell.theme = ui.theme();
     // K, the Edit menu and the Outliner show what Keep Simulation Changes kept in the status bar.
     const ith::KeepChangesPrompt keepPrompt = ith::registerKeepSimulationChanges(session, shell);
+    // Open Level, Save As, and Save or New Level when they need an answer, ask through the shell's
+    // dialogs.
+    const ith::FilePrompts filePrompts = ith::registerFilePrompts(session, shell);
     StateWatch watch;
     Clock::time_point last = Clock::now();
     std::uint64_t frames = 0;

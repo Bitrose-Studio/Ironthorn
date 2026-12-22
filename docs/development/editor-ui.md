@@ -51,6 +51,7 @@ session.setPlayInput(&input, window.id()); // unbound, after stopPlay(), before 
 ith::EditorShellState shell;
 shell.theme = (*ui)->theme();
 const ith::KeepChangesPrompt keepPrompt = ith::registerKeepSimulationChanges(session, shell);
+const ith::FilePrompts filePrompts = ith::registerFilePrompts(session, shell); // the File dialogs
 
 // every frame, after the events and main-thread jobs (ADR-0035 rule 22):
 input.processEvents(events, platform.pumpTimeNs());
@@ -320,9 +321,11 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   the keymap binds to it ("Ctrl+Z"). A command that can't run now is disabled, its reason as the
   tooltip. Choosing one runs
   it through the registry as a user's gesture (`CommandRegistry::invoke`, so Rename starts renaming
-  in the Outliner); commands that need arguments, such as Open Level's path, report the missing
-  argument in the status bar until their dialogs exist. The Edit menu ends with Keep Simulation
-  Changes (see [Play In Editor](#play-in-editor));
+  in the Outliner); a command that needs input asks for it through its prompt (see
+  [File dialogs](#file-dialogs)). `ith.selection.set`, which only clicks and scripts can give
+  entities, is in no menu (category "Selection"). The Edit menu ends with Keep Simulation Changes
+  (see [Play In Editor](#play-in-editor)). `EditorShellState::menuItems` tells tests where the open
+  menu's command items were drawn;
 - the **main toolbar**, a strip under the menu bar over the whole window with, left to right, the
   **Place** menu, the **transform tool** buttons, the play controls
   ([Play In Editor](#play-in-editor)) and, at its right end, the **layout menu**; the dock space
@@ -377,6 +380,33 @@ The window keeps the operating system's title bar (ADR-0029 rule 16). Its title 
 Editor", joined by " - ", as in `Main * - Sample - Ironthorn Editor`. The editor makes `--project`
 absolute against the working directory (`fs::currentDirectory`), so `--project .` still shows the
 project's name. It sets the title through `Window::setTitle` whenever it changes.
+
+### File dialogs
+
+`FileDialogs.h` holds the File menu's dialogs. A menu item and a key run their command without
+arguments, so the File commands that need input get it through prompts (`CommandRegistry::setPrompt`,
+as Rename does). `registerFilePrompts(session, shell)` sets them while the returned `FilePrompts` lives, so the File menu and Ctrl + N, Ctrl + O,
+Ctrl + S and Ctrl + Alt + S act alike; the dialogs then run the commands with arguments, and
+automation, which passes the arguments, never sees them. The keymap is unchanged.
+
+| Gesture | What the shell does |
+|---|---|
+| Open Level (Ctrl + O) | Opens **Open Level**: a search field over the project's levels (editor_core's `findLevels`, `LevelFiles.h`: the asset database's records of type `ith.level`, sorted by path, matched by path ignoring ASCII case), each row with its name and its path under Content. A double-click on a row, or Open with a row chosen, runs `ith.file.open_level` with its `id`; Cancel or Escape closes it. Without levels it says "This project has no levels yet" (or that no level matches the search, or that no project is open). |
+| Save Current Level As (Ctrl + Alt + S) | Opens **Save Level As**: Name and Folder, the level's own when its path is relative and in Content, otherwise an empty name in `Content/Levels`; so does a level that automation saved or opened under an absolute path, although it is in Content. `levelSavePath` (`LevelFiles.h`) checks them as they are typed (a name; a folder that is Content or below it; each name valid for `checkContentName`) and the reason replaces Save until they are valid. Save runs `ith.file.save_as` with `"path": "<folder>/<name>.ithmap"`; `fs::writeFileAtomic` makes a missing folder. Another existing file asks first ("... exists. Overwrite it?"), as `EditorSession::save` leaves to the dialog. A refused save (an invalid path, a save or open still running) keeps the dialog open with the reason; the write itself finishes in the background after the dialog closed, and a failed write is reported as a failed File > Save is. |
+| Save Current Level (Ctrl + S) | Saves; a level without a file opens Save Level As instead. |
+| New Level (Ctrl + N) | Runs; with unsaved changes it asks first. |
+
+**The unsaved-changes question** ([ADR-0037](../decisions/0037-editor-commands-transactions-selection-and-automation.md)
+rule 15) comes before New Level, and before Open Level when the level has unsaved changes: Save,
+Don't Save or Cancel (or Escape). Save and Don't Save run the command again with `"unsaved":
+"save"` or `"discard"`; Save is disabled, with the reason as its tooltip, while the level has no
+file (saving it would fail with `editor.document.no_path`). The Content Browser asks the same
+question before it opens a level (a double-click, Enter), drawn by the same internal helper
+(`ShellSupport.h`, `detail::drawUnsavedChoice`), so both follow one rule.
+
+A gesture while one of these dialogs is open does nothing. `EditorShellState::openLevel`,
+`saveLevel` and `unsaved` hold the dialogs' state and the rectangles of their rows and buttons for
+tests (`unsaved.buttons`; the Content Browser's are `ContentBrowserPanel::unsavedButtons()`).
 
 ## Panels
 
@@ -1088,7 +1118,17 @@ and 1 when it failed.
   upload buffer growth, scissor clamping, recorded commands, user textures and their shared
   scene/UI graph imports, stale-id handling, released GPU objects); the theme, its text contrast
   and the fonts; Details' axis bars (one per field, in axis order, each starting its field) and its
-  Add Component label; the shell's menus, chords, status and which button is primary; the Place
+  Add Component label; the shell's menus, chords, status and which button is primary; the File
+  dialogs (`FileDialogTests.cpp`: Open Level, Save Level As and the unsaved-changes question through
+  the File menu and the keys; and the gesture sweep: every File and Edit menu item, Keep Simulation
+  Changes, every command the engine keymap binds, the toolbar's buttons (from `transformToolButtons`
+  and `playToolbarControls`), the Content Drawer button and Reset Layout, run without arguments with
+  an entity and a content item selected, during Play, and with nothing selected, never fail with
+  `invalid_args`, `unsaved_changes` or `no_path`, except that with nothing selected exactly
+  `knownMissingInput` does (Delete, Delete with Children, Duplicate, Rename, Snap to Floor; a
+  follow-up gives them a `canExecute`), and are otherwise refused only by a listed state code); the
+  Content Browser's unsaved-changes question on an untitled level (Save disabled, Don't Save
+  opening the level); the Place
   menu adding each shape in front of the camera as one undo entry, and disabled while playing; the
   start-up summary's lines through the log; the Outliner's level row (Untitled, then the level's
   name; a click on it changes nothing), its row icons (each shape, the entity icon, a changed shape

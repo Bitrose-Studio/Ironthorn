@@ -9,6 +9,7 @@
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/PanelRegistry.h"
 #include "ith/editor_ui/Icons.h"
+#include "ith/editor_ui/ShellSupport.h"
 #include "ith/file_system/FileSystem.h"
 #include "ith/file_system/Path.h"
 #include "ith/foundation/Log.h"
@@ -1778,26 +1779,14 @@ void ContentBrowserPanel::drawUnsavedQuestion() {
         }
         return;
     }
-    ImGui::TextUnformatted("The level has unsaved changes. Save them before opening another level?");
-    std::optional<std::string_view> answer;
-    bool done = false;
-    if (ImGui::Button("Save")) {
-        answer = "save";
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Don't Save")) {
-        answer = "discard";
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        done = true;
-    }
-    if (answer.has_value() && m_pendingOpen.has_value()) {
+    const detail::UnsavedAnswer answer = detail::drawUnsavedChoice(*m_session, m_unsavedButtons);
+    const std::string_view unsaved = detail::unsavedArgument(answer);
+    if (!unsaved.empty() && m_pendingOpen.has_value()) {
         Value args = itemArgs(*m_pendingOpen);
-        args.set("unsaved", Value::string(std::string(*answer)));
+        args.set("unsaved", Value::string(std::string(unsaved)));
         runCommand("ith.content.open", args);
-        done = true;
     }
+    const bool done = answer != detail::UnsavedAnswer::None;
     if (done) {
         m_pendingOpen.reset();
         ImGui::CloseCurrentPopup();

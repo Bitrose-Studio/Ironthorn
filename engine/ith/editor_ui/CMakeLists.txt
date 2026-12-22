@@ -18,6 +18,8 @@ ith_add_module(editor_ui
         ContentBrowserPanel.cpp
         EditorShell.h
         EditorShell.cpp
+        FileDialogs.h
+        FileDialogs.cpp
         EditorUi.h
         EditorUi.cpp
         EditorUiShader.h
@@ -39,6 +41,8 @@ ith_add_module(editor_ui
         Theme.h
         Theme.cpp
         ThirdPartyNotices.h
+        ShellSupport.h
+        ShellSupport.cpp
         ThirdPartyNotices.cpp
         ViewportPanel.h
         ViewportPanel.cpp

@@ -496,6 +496,35 @@ TEST_SUITE("editor_ui.content_browser") {
         CHECK(fixture.session.document().dirty());
     }
 
+    TEST_CASE("the unsaved-changes question of an untitled level: Save disabled, Don't Save opens the level") {
+        ContentFixture fixture;
+        fixture.run("ith.file.save_as", R"({"path": "Content/Levels/One.ithmap"})");
+        fixture.run("ith.file.new_level");
+        fixture.run("ith.entity.create");
+        REQUIRE(fixture.session.document().path().empty());
+        REQUIRE(fixture.session.document().dirty());
+        fixture.frames(3);
+        const UiRect levels = fixture.rect("Levels");
+        fixture.doubleClick(levels.centerX(), levels.centerY());
+        fixture.frames(1);
+        const UiRect one = fixture.rect("Levels/One.ithmap");
+        fixture.doubleClick(one.centerX(), one.centerY());
+        fixture.frames(1);
+        REQUIRE(fixture.panel.asking());
+
+        // Save would fail without a file: the button is disabled, so a click changes nothing.
+        const UiRect save = fixture.panel.unsavedButtons().save;
+        fixture.click(save.centerX(), save.centerY());
+        CHECK(fixture.panel.asking());
+        CHECK(fixture.session.document().path().empty());
+
+        const UiRect discard = fixture.panel.unsavedButtons().discard;
+        fixture.click(discard.centerX(), discard.centerY());
+        CHECK_FALSE(fixture.panel.asking());
+        CHECK(fixture.session.document().path() == "Content/Levels/One.ithmap");
+        CHECK_FALSE(fixture.session.document().dirty());
+    }
+
     TEST_CASE("the drawer: focus on open, Escape, a click outside, a level opened, its height (requirements 53, 54)") {
         ContentFixture fixture;
         fixture.panelOpen = false;

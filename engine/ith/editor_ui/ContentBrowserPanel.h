@@ -74,10 +74,12 @@
 // field opens on its tree row).
 //
 // Opening a level while the open one has unsaved changes asks Save / Don't Save / Cancel first and
-// runs ith.content.open again with the answer.
+// runs ith.content.open again with the answer: the shell's unsaved-changes question (FileDialogs.h),
+// drawn by the same code, so Save is disabled while the level has no file.
 
 #include "ith/editor_core/ContentBrowserModel.h"
 #include "ith/editor_ui/EditorUi.h"
+#include "ith/editor_ui/FileDialogs.h"
 #include "ith/serialization/Value.h"
 
 #include <array>
@@ -215,6 +217,9 @@ public:
     // Whether an unsaved-changes question waits for an answer.
     [[nodiscard]] bool asking() const noexcept { return m_pendingOpen.has_value(); }
 
+    // The unsaved-changes question's buttons as the last frame drew them.
+    [[nodiscard]] const UnsavedButtons& unsavedButtons() const noexcept { return m_unsavedButtons; }
+
 private:
     // Which context menu a right-click asked for.
     enum class Menu : std::uint8_t {
@@ -318,6 +323,7 @@ private:
     // A level that waits for the unsaved-changes answer, and whether its question must open.
     std::optional<ContentKey> m_pendingOpen;
     bool m_openQuestion = false;
+    UnsavedButtons m_unsavedButtons;
     // The drawer just opened: its asset view takes the keyboard focus.
     bool m_focusView = false;
     // What the rows asked for while drawing, run once the draw is done.

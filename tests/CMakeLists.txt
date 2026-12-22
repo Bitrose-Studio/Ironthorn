@@ -877,6 +877,7 @@ if(TARGET ith_editor_core)
             editor_core/KeepSimulationChangesTests.cpp
             editor_core/KeymapTests.cpp
             editor_core/LayoutTests.cpp
+            editor_core/LevelFilesTests.cpp
             editor_core/ModelTests.cpp
             editor_core/PlayInputTests.cpp
             editor_core/PlaySessionTests.cpp
@@ -953,6 +954,7 @@ if(TARGET ith_editor_ui)
             editor_ui/ContentBrowserPanelTests.cpp
             editor_ui/DockLayoutTests.cpp
             editor_ui/EditorUiTests.cpp
+            editor_ui/FileDialogTests.cpp
             editor_ui/OutputLogTests.cpp
             editor_ui/PanelTests.cpp
             editor_ui/PlayInEditorUiTests.cpp
