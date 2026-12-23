@@ -273,6 +273,38 @@ TEST_SUITE("editor_ui.shell") {
         CHECK(entries.front().message == full);
     }
 
+    TEST_CASE("the status bar's message has the info icon, and a failure the warning icon in the warning colour") {
+        ShellFixture fixture;
+        EditorShellState& state = fixture.state;
+        // The status bar: the bottom frame height and padding of the window.
+        const auto statusBar = [] {
+            const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y;
+            return UiRect{.x = 0.0f,
+                          .y = static_cast<float>(kHeight) - height,
+                          .width = static_cast<float>(kWidth),
+                          .height = height};
+        };
+        CHECK(state.statusIcon == &icons::kInfo); // "Ready"
+        CHECK_FALSE(drewColorIn(statusBar(), state.theme.warning));
+        runMenuCommand(*fixture.session, "ith.edit.redo", state); // nothing to redo
+        REQUIRE_FALSE(state.lastResult.hasValue());
+        fixture.frames(1);
+        CHECK(state.statusIcon == &icons::kWarning);
+        CHECK(drewColorIn(statusBar(), state.theme.warning));
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(text.find(iconText(icons::kWarning)) != std::string::npos);
+        CHECK(text.find(state.status) != std::string::npos);
+        // A command that runs brings the info icon back.
+        runMenuCommand(*fixture.session, "ith.entity.create", state);
+        fixture.frames(1);
+        CHECK(state.statusIcon == &icons::kInfo);
+        CHECK_FALSE(drewColorIn(statusBar(), state.theme.warning));
+        // No message, no icon.
+        state.status.clear();
+        fixture.frames(1);
+        CHECK(state.statusIcon == nullptr);
+    }
+
     TEST_CASE("the shell draws a main menu bar, the dock space and the status bar") {
         UiFixture fixture;
         EditorSession session(types());
@@ -419,6 +451,15 @@ TEST_SUITE("editor_ui.icons") {
         CHECK(commandIcon("ith.query.document") == nullptr);
     }
 
+    TEST_CASE("an icon and its label are two spaces apart, and a dropdown's face ends in the chevron") {
+        CHECK(iconLabel(icons::kSave, "Save") == iconText(icons::kSave) + "  Save");
+        CHECK(iconLabel(icons::kSave, "") == iconText(icons::kSave) + "  ");
+        const std::string chevron = iconText(icons::kChevronDown);
+        CHECK(dropdownLabel(&icons::kLayout, "Default") == iconText(icons::kLayout) + "  Default  " + chevron);
+        CHECK(dropdownLabel(nullptr, "0.1 m") == "0.1 m  " + chevron);
+        CHECK(dropdownLabel(nullptr, "") == "  " + chevron);
+    }
+
     TEST_CASE("each editor panel has an icon, named by its panel id") {
         const std::vector<std::pair<std::string, std::string>> expected = {
             {"ith.viewport", "monitor"},           {"ith.outliner", "list-tree"},
@@ -508,31 +549,41 @@ TEST_SUITE("editor_ui.shell_look") {
 
     TEST_CASE("the main toolbar ends where the dock space starts, so it covers no tab bar") {
         ShellFixture fixture;
-        // The heights the shell reserves, read inside a frame, where the font size is set.
+        // The heights the shell reserves, read inside a frame, where the font size is set: the
+        // toolbar's controls take the theme's toolbar padding, and each bar half the window padding
+        // above and below its controls.
+        const ThemeTokens theme = defaultDarkTheme();
         float frameHeight = 0.0f;
+        float toolbarFrameHeight = 0.0f;
         fixture.ui.frame([&] {
             fixture.draw();
             frameHeight = ImGui::GetFrameHeight();
+            pushFramePadding(theme.toolbarPaddingX, theme.toolbarPaddingY);
+            toolbarFrameHeight = ImGui::GetFrameHeight();
+            popFramePadding();
         });
         const ImGuiWindow& toolbar = *windowNamed("Main toolbar###ith.main_toolbar");
         const ImGuiWindow& host = *windowNamed("Dock space###ith.dockspace_host");
         const ImGuiWindow& status = *windowNamed("Status bar###ith.status_bar");
-        const float expected = frameHeight + ImGui::GetStyle().WindowPadding.y;
-        // Shorter than ImGui's minimum window size, which used to grow it over the dock space.
         REQUIRE(frameHeight > 0.0f);
-        REQUIRE(expected < ImGui::GetStyle().WindowMinSize.y);
+        CHECK(toolbarFrameHeight > frameHeight);
+        const float expected = toolbarFrameHeight + ImGui::GetStyle().WindowPadding.y;
+        // Exactly the reserved heights: a bar grown past them would cover the dock space.
         CHECK(toolbar.Size.y == expected);
         CHECK(toolbar.Pos.y + toolbar.Size.y == host.Pos.y);
         // The right column's tab bars start at or below the toolbar's bottom edge.
         const PanelRegistry& panels = fixture.session->panels();
+        // Their tabs are taller than the controls: the theme's tab padding.
+        const float tabHeight = ImGui::GetFontSize() + theme.tabPaddingY * 2.0f;
         for (const std::string_view instance : {"ith.outliner", "ith.details"}) {
             CAPTURE(std::string(instance));
             const ImGuiWindow& panel = *windowNamed(panelWindowName(panels, instance));
             REQUIRE(panel.DockNode != nullptr);
             CHECK(panel.DockNode->Pos.y >= toolbar.Pos.y + toolbar.Size.y);
+            CHECK(panel.TitleBarHeight == tabHeight);
         }
         // The status bar is as tall as reserved, under the dock space and inside the window.
-        CHECK(status.Size.y == frameHeight);
+        CHECK(status.Size.y == frameHeight + ImGui::GetStyle().WindowPadding.y);
         CHECK(status.Pos.y == host.Pos.y + host.Size.y);
         CHECK(status.Pos.y + status.Size.y == static_cast<float>(kHeight));
     }
@@ -554,11 +605,18 @@ TEST_SUITE("editor_ui.shell_look") {
         CHECK(state.tools[0].rect.x + state.tools[0].rect.width < state.tools[1].rect.x);
         CHECK(state.tools[2].rect.x + state.tools[2].rect.width < state.toolbar.front().rect.x);
 
+        // The current tool's button alone has the accent: its outline and icon.
+        CHECK(drewColorIn(state.tools[0].rect, state.theme.accent));
+        CHECK_FALSE(drewColorIn(state.tools[1].rect, state.theme.accent));
+        CHECK_FALSE(drewColorIn(state.tools[2].rect, state.theme.accent));
+
         fixture.click(state.tools[1].rect);
         CHECK(session.viewports().tool() == ViewportTool::Rotate);
         CHECK(state.lastCommand == "ith.viewport.rotate_tool");
         CHECK(state.tools[1].active);
         CHECK_FALSE(state.tools[0].active);
+        CHECK(drewColorIn(state.tools[1].rect, state.theme.accent));
+        CHECK_FALSE(drewColorIn(state.tools[0].rect, state.theme.accent));
         // A tool chosen elsewhere (W/E/R, the viewport toolbar) shows too.
         REQUIRE(session.execute("ith.viewport.scale_tool").hasValue());
         fixture.frames(1);

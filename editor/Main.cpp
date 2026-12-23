@@ -699,7 +699,7 @@ int runEditor(const Options& options, ith::Platform& platform, ith::JobSystem& j
     ith::registerContentBrowser(session, contentBrowser);
     ith::OutputLog outputLog(logHistory, ui.theme());
     ith::registerOutputLog(session.panels(), outputLog);
-    ith::DockLayout dock(session);
+    ith::DockLayout dock(session, ui.theme());
     static_cast<void>(session.layouts().restore());
     scanContent(session);
 

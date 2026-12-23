@@ -194,6 +194,18 @@ struct ViewportPlayOverlay {
 
 // What draw() drew in an instance's toolbar, past the tool buttons (ADR-0055 rules 13 and 19).
 struct ViewportToolbar {
+    // A transform tool button: its rectangle, in ImGui's coordinates, and whether it showed the
+    // current tool (the active tool style).
+    struct ToolButton {
+        UiRect rect;
+        bool active = false;
+    };
+
+    // Translate, Rotate and Scale, in that order.
+    std::array<ToolButton, 3> toolButtons{};
+    // How many rows the controls took: a toolbar too narrow for one row wraps instead of cutting its
+    // controls off.
+    int rows = 1;
     // The tool whose snapping the Snap toggle and the step list showed: the current tool.
     ViewportTool snapTool = ViewportTool::Translate;
     // The step list's label: that tool's step with its unit, "0.1 m", "10°" or "0.25".
@@ -211,6 +223,8 @@ struct ViewportToolbar {
     // while it is open; empty otherwise.
     UiRect showButton;
     UiRect gridItem;
+    // The speed text "Speed <n>", in ImGui's coordinates.
+    UiRect speed;
 };
 
 // What draw() drew of an instance's axis triad over its image.

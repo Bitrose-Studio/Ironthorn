@@ -118,10 +118,11 @@ std::vector<LayoutListing> layoutsInMenuOrder(LayoutSession& layouts) {
 }
 
 // Begins one of the shell's bars (the main toolbar, the status bar): a window at `position`, as wide
-// as the main window and exactly `height` tall. ImGui grows a window to style.WindowMinSize, which is
-// taller than these bars, so the minimum is lowered for Begin alone; the bar would cover the top of
-// the dock space otherwise. End it with endShellBar(), whatever this returns.
-bool beginShellBar(const char* name, ImVec2 position, float height) {
+// as the main window and exactly `height` tall, its content `paddingY` below its top. ImGui grows a
+// window to style.WindowMinSize, which is taller than these bars, so the minimum is lowered for Begin
+// alone; the bar would cover the top of the dock space otherwise. End it with endShellBar(),
+// whatever this returns.
+bool beginShellBar(const char* name, ImVec2 position, float height, float paddingY) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(position);
@@ -132,7 +133,7 @@ bool beginShellBar(const char* name, ImVec2 position, float height) {
                                         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
     // NOLINTEND(bugprone-signed-bitwise)
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x, style.WindowPadding.y * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x, paddingY));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
     const bool open = ImGui::Begin(name, nullptr, kFlags);
@@ -155,7 +156,7 @@ void drawMenuItem(EditorSession& session, const Keymap& keymap, EditorShellState
     }
     const Icon* icon = commandIcon(id);
     const std::string label =
-        (icon != nullptr ? iconText(*icon) + "  " : std::string()) + command->displayName + "###" + std::string(id);
+        (icon != nullptr ? iconLabel(*icon, command->displayName) : command->displayName) + "###" + std::string(id);
     const std::vector<Chord> chords = keymap.chordsOf(id);
     const std::string shortcut = chords.empty() ? std::string() : chordLabel(chords.front());
     const Expected<void> enabled = session.commands().canInvoke(session, id);
@@ -193,13 +194,12 @@ void drawPlaceMenu(EditorSession& session, EditorShellState& state) {
     constexpr std::string_view kCreate = "ith.entity.create";
     const Expected<void> enabled = session.commands().canExecute(session, kCreate);
     state.place = {.enabled = enabled.hasValue()};
-    const std::string label = iconText(icons::kPlus) + "  Place";
     ImGui::BeginDisabled(!state.place.enabled);
-    const bool open = ImGui::BeginCombo("##place", label.c_str(), ImGuiComboFlags_WidthFitPreview);
+    const bool open = detail::beginDropdown("##place", dropdownLabel(&icons::kPlus, "Place"));
     if (open) {
         for (std::size_t index = 0; index < kShapeChoices.size(); ++index) {
             const ShapeChoice& choice = kShapeChoices[index];
-            const std::string name(choice.name);
+            const std::string name = iconLabel(shapeIcon(choice.shape), choice.name);
             if (ImGui::MenuItem(name.c_str())) {
                 runMenuCommand(session, kCreate, state, addShapeArgs(choice.shape, session.viewports()));
             }
@@ -220,8 +220,10 @@ void drawPlaceMenu(EditorSession& session, EditorShellState& state) {
     }
 }
 
-// The transform tool buttons: icons, the current tool's in the selection colour.
+// The transform tool buttons: square icons, the current tool's in the selection colour with an accent
+// outline and icon.
 void drawToolButtons(EditorSession& session, const Keymap& keymap, EditorShellState& state) {
+    const float side = ImGui::GetFrameHeight();
     // A click runs once every button is drawn, so each shows the same tool.
     state.tools = transformToolButtons(session, keymap);
     std::string_view clicked;
@@ -232,13 +234,13 @@ void drawToolButtons(EditorSession& session, const Keymap& keymap, EditorShellSt
         const std::string label = iconText(button.icon) + "###" + std::string(button.command);
         ImGui::BeginDisabled(!button.enabled);
         if (button.active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+            pushActiveToolStyle(state.theme);
         }
-        if (ImGui::Button(label.c_str())) {
+        if (ImGui::Button(label.c_str(), ImVec2(side, side))) {
             clicked = button.command;
         }
         if (button.active) {
-            ImGui::PopStyleColor();
+            popActiveToolStyle();
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("%s", button.tooltip.c_str());
@@ -255,18 +257,17 @@ void drawLayoutDropdown(EditorSession& session, EditorShellState& state) {
     LayoutSession& layouts = session.layouts();
     const Expected<void> enabled = session.commands().canExecute(session, kLoad);
     state.layout = {.enabled = enabled.hasValue()};
-    const std::string preview =
-        iconText(icons::kLayout) + "  " + (layouts.name().empty() ? std::string("Layout") : layouts.name());
-    // ImGuiComboFlags_WidthFitPreview's width: the preview, the frame's padding and the arrow.
-    const float width =
-        ImGui::CalcTextSize(preview.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFrameHeight();
+    const std::string face =
+        dropdownLabel(&icons::kLayout, layouts.name().empty() ? std::string("Layout") : layouts.name());
+    // The dropdown's width: the face and the frame's padding.
+    const float width = ImGui::CalcTextSize(face.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
     ImGui::SameLine();
     const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - width;
     if (right > ImGui::GetCursorPosX()) {
         ImGui::SetCursorPosX(right);
     }
     ImGui::BeginDisabled(!state.layout.enabled);
-    const bool open = ImGui::BeginCombo("##layout", preview.c_str(), ImGuiComboFlags_WidthFitPreview);
+    const bool open = detail::beginDropdown("##layout", face);
     if (open) {
         // The name is read before a choice changes it, so the frame checks one item.
         const std::string current = layouts.name();
@@ -293,22 +294,23 @@ void drawLayoutDropdown(EditorSession& session, EditorShellState& state) {
     }
 }
 
-// The main toolbar, `height` tall under the menu bar: the Place menu, the transform tools, the play
-// controls (spec 3.2), each a button of one width, so the controls that replace Play and Simulate
-// keep their places, and the layout menu at the right end.
-void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState& state, float height) {
+// The main toolbar, `height` tall under the menu bar, its controls `paddingY` below its top and with
+// the theme's toolbar padding: the Place menu, the transform tools, the play controls (spec 3.2), each
+// a button of one width, so the controls that replace Play and Simulate keep their places, and the
+// layout menu at the right end.
+void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState& state, float height, float paddingY) {
     const ImGuiStyle& style = ImGui::GetStyle();
-    if (beginShellBar("Main toolbar###ith.main_toolbar", ImGui::GetMainViewport()->WorkPos, height)) {
+    pushFramePadding(state.theme.toolbarPaddingX, state.theme.toolbarPaddingY);
+    if (beginShellBar("Main toolbar###ith.main_toolbar", ImGui::GetMainViewport()->WorkPos, height, paddingY)) {
         float width = 0.0f;
         for (const ToolbarChoice& choice : kToolbarChoices) {
-            const std::string text = iconText(choice.icon) + "  " + std::string(choice.label);
+            const std::string text = iconLabel(choice.icon, choice.label);
             width = std::max(width, ImGui::CalcTextSize(text.c_str()).x);
         }
         width += style.FramePadding.x * 2.0f;
         const auto separator = [] {
             ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            detail::toolbarSeparator();
         };
         drawPlaceMenu(session, state);
         separator();
@@ -321,8 +323,7 @@ void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState&
             if (&control != &state.toolbar.front()) {
                 ImGui::SameLine();
             }
-            const std::string label =
-                iconText(control.icon) + "  " + std::string(control.label) + "###" + std::string(control.command);
+            const std::string label = iconLabel(control.icon, control.label) + "###" + std::string(control.command);
             ImGui::BeginDisabled(!control.enabled);
             if (control.primary) {
                 pushPrimaryButtonStyle(state.theme);
@@ -343,18 +344,20 @@ void drawToolbar(EditorSession& session, const Keymap& keymap, EditorShellState&
         drawLayoutDropdown(session, state);
     }
     endShellBar();
+    popFramePadding();
 }
 
 // The status bar: the Content Drawer button (spec 3.16), the level's title, the play chip while a
 // session exists (play spec 3.13) and the last command's result.
-void drawStatusBar(EditorSession& session, const Keymap& keymap, EditorShellState& state, float height) {
+void drawStatusBar(EditorSession& session, const Keymap& keymap, EditorShellState& state, float height,
+                   float paddingY) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     if (beginShellBar("Status bar###ith.status_bar",
-                      {viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - height}, height)) {
+                      {viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - height}, height, paddingY)) {
         // Toggled on the press, as Ctrl + Space is: a release would first close the drawer as a click
         // outside it, then open it again.
-        const std::string drawer = iconText(icons::kFolders) + " Content Drawer";
-        ImGui::SmallButton(drawer.c_str());
+        const std::string drawer = iconLabel(icons::kFolders, "Content Drawer");
+        ImGui::Button(drawer.c_str());
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             runMenuCommand(session, kContentDrawerCommand, state);
         }
@@ -363,8 +366,7 @@ void drawStatusBar(EditorSession& session, const Keymap& keymap, EditorShellStat
                                     (chords.empty() ? std::string() : " (" + chordLabel(chords.front()) + ")");
         ImGui::SetItemTooltip("%s", tooltip.c_str());
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        detail::toolbarSeparator();
         const std::string title = documentTitle(session);
         ImGui::TextUnformatted(title.c_str());
         if (const PlayIndicator indicator = playIndicator(session); indicator != PlayIndicator::None) {
@@ -374,12 +376,24 @@ void drawStatusBar(EditorSession& session, const Keymap& keymap, EditorShellStat
             ImGui::TextColored(toImGui(playIndicatorColor(indicator, state.theme)), "%s", chip.c_str());
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        if (state.lastResult) {
-            ImGui::TextUnformatted(state.status.c_str());
-        } else {
-            ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", state.status.c_str());
+        detail::toolbarSeparator();
+        state.statusIcon = nullptr;
+        if (!state.status.empty()) {
+            // A failure has the warning icon in the theme's warning colour; anything else the info icon.
+            const bool failed = !state.lastResult;
+            const std::string icon = iconText(failed ? icons::kWarning : icons::kInfo);
+            if (failed) {
+                ImGui::TextColored(toImGui(state.theme.warning), "%s", icon.c_str());
+            } else {
+                ImGui::TextUnformatted(icon.c_str());
+            }
+            state.statusIcon = failed ? &icons::kWarning : &icons::kInfo;
+            ImGui::SameLine(0.0f, ImGui::CalcTextSize("  ").x);
+            if (failed) {
+                ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", state.status.c_str());
+            } else {
+                ImGui::TextUnformatted(state.status.c_str());
+            }
         }
     }
     endShellBar();
@@ -500,7 +514,7 @@ void drawSaveLayoutDialog(EditorSession& session, EditorShellState& state) {
 
 // The Help menu: About Ironthorn.
 void drawHelpMenu(EditorShellState& state) {
-    const std::string label = iconText(icons::kInfo) + "  " + std::string(kAboutTitle);
+    const std::string label = iconLabel(icons::kInfo, kAboutTitle);
     if (ImGui::MenuItem(label.c_str())) {
         state.openAbout = true;
     }
@@ -825,11 +839,15 @@ void drawEditorShell(EditorSession& session, const Keymap& keymap, EditorShellSt
     drawSaveLayoutDialog(session, state);
     drawFileDialogs(session, state);
     drawAboutDialog(state);
-    const float statusHeight = ImGui::GetFrameHeight();
-    const float toolbarHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y;
-    drawToolbar(session, keymap, state, toolbarHeight);
+    // The bars' controls sit half the window padding from their edges; the toolbar's are larger.
+    const float barPadding = ImGui::GetStyle().WindowPadding.y * 0.5f;
+    const float statusHeight = ImGui::GetFrameHeight() + barPadding * 2.0f;
+    pushFramePadding(state.theme.toolbarPaddingX, state.theme.toolbarPaddingY);
+    const float toolbarHeight = ImGui::GetFrameHeight() + barPadding * 2.0f;
+    popFramePadding();
+    drawToolbar(session, keymap, state, toolbarHeight, barPadding);
     dock.draw(statusHeight, toolbarHeight);
-    drawStatusBar(session, keymap, state, statusHeight);
+    drawStatusBar(session, keymap, state, statusHeight, barPadding);
 }
 
 } // namespace ith

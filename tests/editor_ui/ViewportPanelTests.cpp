@@ -148,7 +148,8 @@ struct ViewportFixture {
         }
         ImGui::End();
         if (second) {
-            ImGui::SetNextWindowPos(ImVec2(760.0f, 50.0f));
+            // 20 to the right of the first.
+            ImGui::SetNextWindowPos(ImVec2(120.0f + windowSize.x, 50.0f));
             ImGui::SetNextWindowSize(ImVec2(480.0f, 360.0f));
             if (ImGui::Begin("Viewport 2###test.viewport2", nullptr, kFixed)) {
                 session.panels().find("ith.viewport")->draw("ith.viewport.2");
@@ -539,26 +540,100 @@ TEST_SUITE("editor_ui.viewport") {
         CHECK(fixture.state().imageHovered);
     }
 
-    TEST_CASE("the toolbar runs the viewport commands") {
+    TEST_CASE("the toolbar's tool buttons run the tool commands, the current one in the accent") {
         ViewportFixture fixture;
         fixture.frame();
-        // The toolbar's first row: Translate, Rotate, Scale radio buttons, from the window's content
-        // origin. Clicking where Rotate is selects the rotate tool through its command.
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float y = 50.0f + style.WindowPadding.y + ImGui::GetFrameHeight() * 0.5f + ImGui::GetFrameHeight();
+        const auto toolbar = [&fixture] {
+            const std::optional<ViewportToolbar> drawn = fixture.panel->drawnToolbar(kInstance);
+            REQUIRE(drawn.has_value());
+            return *drawn;
+        };
+        const ThemeColor accent = fixture.ui.ui->theme().accent;
         CHECK(fixture.session.viewports().tool() == ViewportTool::Translate);
-        // Find Rotate by walking right along the row until the tool changes.
-        bool rotated = false;
-        for (float x = 100.0f + style.WindowPadding.x; x < 400.0f && !rotated; x += 8.0f) {
-            fixture.ui.events({mouseMoved(x, y)});
-            fixture.frame();
-            fixture.ui.events({press(MouseButton::Left, x, y)});
-            fixture.frame();
-            fixture.ui.events({release(MouseButton::Left, x, y)});
-            fixture.frame();
-            rotated = fixture.session.viewports().tool() == ViewportTool::Rotate;
+        const ViewportToolbar before = toolbar();
+        CHECK(before.toolButtons[0].active);
+        CHECK_FALSE(before.toolButtons[1].active);
+        CHECK_FALSE(before.toolButtons[2].active);
+        CHECK(drewColorIn(before.toolButtons[0].rect, accent));
+        CHECK_FALSE(drewColorIn(before.toolButtons[1].rect, accent));
+        // Left to right on one row.
+        CHECK(before.toolButtons[0].rect.x + before.toolButtons[0].rect.width < before.toolButtons[1].rect.x);
+        CHECK(before.toolButtons[1].rect.x + before.toolButtons[1].rect.width < before.toolButtons[2].rect.x);
+        CHECK(before.toolButtons[1].rect.y == before.toolButtons[0].rect.y);
+
+        // A click on Rotate selects the rotate tool through its command.
+        const UiRect rotate = before.toolButtons[1].rect;
+        fixture.ui.events({mouseMoved(rotate.centerX(), rotate.centerY())});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, rotate.centerX(), rotate.centerY())});
+        fixture.frame();
+        fixture.ui.events({release(MouseButton::Left, rotate.centerX(), rotate.centerY())});
+        fixture.frame();
+        CHECK(fixture.session.viewports().tool() == ViewportTool::Rotate);
+        fixture.frame();
+        const ViewportToolbar after = toolbar();
+        CHECK(after.toolButtons[1].active);
+        CHECK_FALSE(after.toolButtons[0].active);
+        CHECK(drewColorIn(after.toolButtons[1].rect, accent));
+        CHECK_FALSE(drewColorIn(after.toolButtons[0].rect, accent));
+    }
+
+    TEST_CASE("a narrow viewport wraps its toolbar onto more rows, every control still visible and working") {
+        ViewportFixture fixture;
+        const auto toolbar = [&fixture] {
+            const std::optional<ViewportToolbar> drawn = fixture.panel->drawnToolbar(kInstance);
+            REQUIRE(drawn.has_value());
+            return *drawn;
+        };
+        // Wide: one row.
+        fixture.windowSize = {1100.0f, 420.0f};
+        fixture.frame();
+        fixture.frame();
+        CHECK(toolbar().rows == 1);
+        const UiRect first = toolbar().toolButtons[0].rect;
+        CHECK(toolbar().speed.y < first.y + first.height); // the same row
+
+        fixture.windowSize = {480.0f, 420.0f};
+        fixture.frame();
+        fixture.frame();
+        const ViewportToolbar narrow = toolbar();
+        CHECK(narrow.rows > 1);
+        // The tool buttons keep their names.
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.drawWindow(); });
+        for (const char* name : {"Translate", "Rotate", "Scale"}) {
+            CAPTURE(name);
+            CHECK(text.find(name) != std::string::npos);
         }
-        CHECK(rotated);
+        // Every control inside the window: none cut off at its right edge.
+        const float right = 100.0f + fixture.windowSize.x;
+        for (const UiRect& rect :
+             {narrow.toolButtons[2].rect, narrow.snapToggle, narrow.spaceButton, narrow.showButton, narrow.speed}) {
+            CHECK(rect.width > 0.0f);
+            CHECK(rect.x + rect.width <= right);
+        }
+        CHECK(narrow.speed.y >= narrow.toolButtons[0].rect.y + narrow.toolButtons[0].rect.height);
+        // The image starts under the last row.
+        CHECK(fixture.state().imagePosition.y >= narrow.speed.y + narrow.speed.height);
+
+        // Show, on a later row, still opens its menu, and Grid still runs.
+        const UiRect show = narrow.showButton;
+        fixture.ui.events({mouseMoved(show.centerX(), show.centerY())});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, show.centerX(), show.centerY())});
+        fixture.frame();
+        fixture.ui.events({release(MouseButton::Left, show.centerX(), show.centerY())});
+        fixture.frame();
+        fixture.frame(); // the popup is placed
+        const UiRect grid = toolbar().gridItem;
+        REQUIRE(grid.width > 0.0f);
+        fixture.ui.events({mouseMoved(grid.centerX(), grid.centerY())});
+        fixture.frame();
+        fixture.ui.events({press(MouseButton::Left, grid.centerX(), grid.centerY())});
+        fixture.frame();
+        fixture.ui.events({release(MouseButton::Left, grid.centerX(), grid.centerY())});
+        fixture.frame();
+        fixture.frame();
+        CHECK_FALSE(fixture.state().grid);
     }
 
     TEST_CASE("the toolbar shows the current tool's snapping and presets, and no space toggle in Scale") {
@@ -1357,6 +1432,8 @@ TEST_SUITE("editor_ui.viewport") {
 
     TEST_CASE("a rotate drag draws only the dragged ring, its swept arc and the signed angle, then three rings again") {
         ViewportFixture fixture;
+        // Tall enough for the angle below the pointer at -37.5 degrees.
+        fixture.windowSize = {640.0f, 460.0f};
         REQUIRE(
             fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.state().camera)).hasValue());
         REQUIRE(fixture.session.execute("ith.viewport.rotate_tool").hasValue());

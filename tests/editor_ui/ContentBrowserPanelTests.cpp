@@ -725,8 +725,20 @@ TEST_SUITE("editor_ui.content_browser") {
         fixture.run("ith.content.navigate", R"({"folder": "Empty"})");
         fixture.frames(2);
         CHECK(fixture.panel.itemsDrawn() == 0);
+        // Two lines under a folder icon, centred in the items area.
         const std::string drawn = fixture.drawnText();
-        CHECK(drawn.find("This folder is empty. Drop files here or use Import.") != std::string::npos);
+        const std::size_t first = drawn.find("This folder is empty.");
+        const std::size_t second = drawn.find("Drop files here or use Import.");
+        REQUIRE(first != std::string::npos);
+        REQUIRE(second != std::string::npos);
+        CHECK(first < second);
+
+        // A search without matches says so instead.
+        fixture.session.content().setSearch("zzz");
+        fixture.frames(2);
+        const std::string searched = fixture.drawnText();
+        CHECK(searched.find("No items match") != std::string::npos);
+        CHECK(searched.find("This folder is empty.") == std::string::npos);
     }
 
     TEST_CASE("F2 opens the inline rename field: Enter renames, an invalid name keeps it open, Escape cancels "

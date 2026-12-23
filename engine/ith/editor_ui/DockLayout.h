@@ -4,7 +4,7 @@
 // (ADR-0029 rule 15, ADR-0040 rules 10 to 13). DockLayout.cpp is the one file that may use ImGui's
 // docking internals (imgui_internal.h, DockBuilder); no ImGui type appears here.
 //
-//   ith::DockLayout dock(session);           // after the panels are registered
+//   ith::DockLayout dock(session, ui.theme()); // after the panels are registered
 //   session.layouts().restore();
 //   while (running) {
 //       ui.newFrame(...);
@@ -21,11 +21,15 @@
 //   rebuild, before every layout command (the session's read-back hook) and on readBack().
 // - Panels: every open panel instance gets a window "<icon>  <title>###<instance id>"
 //   (panelWindowName) whose content is its PanelDesc::draw; its tab's close button runs
-//   "ith.window.close_panel", and Open Panel's focus requests focus it.
+//   "ith.window.close_panel", and Open Panel's focus requests focus it. The tabs of the docked
+//   panels take the theme's tab padding (ThemeTokens::tabPaddingX and tabPaddingY), so the tab bars
+//   are taller than the controls inside the panels.
 // - A display-scale change (displayScaleChanged) reads back and rebuilds, so proportions survive
 //   the theme's new sizes.
 //
 // One DockLayout per session, on the main thread, while the EditorUi exists.
+
+#include "ith/editor_ui/Theme.h"
 
 #include <cstdint>
 #include <string>
@@ -49,8 +53,9 @@ inline constexpr const char* kDockSpaceName = "ith.dockspace";
 
 class DockLayout {
 public:
-    // Installs the read-back hook on the session's layouts; `session` must outlive this.
-    explicit DockLayout(EditorSession& session);
+    // Installs the read-back hook on the session's layouts; `session` must outlive this. `theme`
+    // (copied) gives the tabs' padding; pass the UI's (EditorUi::theme()).
+    explicit DockLayout(EditorSession& session, const ThemeTokens& theme = defaultDarkTheme());
     // Removes the hook.
     ~DockLayout();
 
@@ -78,6 +83,8 @@ private:
     void selectActiveTabs();
 
     EditorSession* m_session;
+    float m_tabPaddingX;
+    float m_tabPaddingY;
     std::uint32_t m_dockSpace = 0;
     // The dock space's rectangle, for floating rectangles as fractions of it.
     float m_x = 0.0f;

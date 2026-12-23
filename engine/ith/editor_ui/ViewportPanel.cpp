@@ -17,7 +17,9 @@
 #include "ith/editor_core/Selection.h"
 #include "ith/editor_core/ViewportGizmo.h"
 #include "ith/editor_core/ViewportPick.h"
+#include "ith/editor_ui/Icons.h"
 #include "ith/editor_ui/PlayIndicators.h"
+#include "ith/editor_ui/ShellSupport.h"
 #include "ith/editor_ui/Theme.h"
 #include "ith/editor_ui/ViewportShaders.h"
 #include "ith/foundation/Assert.h"
@@ -810,23 +812,74 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     EditorSession& session = *m_session;
     const Viewports& viewports = session.viewports();
     const ViewportTool tool = viewports.tool();
-    if (ImGui::RadioButton("Translate", tool == ViewportTool::Translate)) {
-        run(session, "ith.viewport.translate_tool");
+    const ThemeTokens& theme = m_ui->theme();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const auto textWidth = [](const std::string& text) { return ImGui::CalcTextSize(text.c_str(), nullptr, true).x; };
+    const auto buttonWidth = [&](const std::string& face) { return textWidth(face) + style.FramePadding.x * 2.0f; };
+    const auto checkboxWidth = [&](const std::string& label) {
+        return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + textWidth(label);
+    };
+    // Starts the next group of controls, `width` wide, on this row when it fits (after a separator
+    // when `separated`), else at the start of a new row: a narrow viewport wraps its toolbar instead
+    // of cutting it off.
+    drawn.rows = 1;
+    const auto next = [&](float width, bool separated) {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < width + (separated ? detail::toolbarSeparatorWidth() : 0.0f)) {
+            ImGui::NewLine();
+            ++drawn.rows;
+        } else if (separated) {
+            detail::toolbarSeparator();
+        }
+    };
+
+    // The tools as flat buttons with their icons and names, the current one in the active tool style,
+    // as the main toolbar shows it.
+    struct ToolChoice {
+        ViewportTool tool;
+        const Icon* icon;
+        const char* label;
+        std::string_view command;
+    };
+
+    const std::array<ToolChoice, 3> tools = {{
+        {ViewportTool::Translate, &icons::kTranslate, "Translate", "ith.viewport.translate_tool"},
+        {ViewportTool::Rotate, &icons::kRotate, "Rotate", "ith.viewport.rotate_tool"},
+        {ViewportTool::Scale, &icons::kScale, "Scale", "ith.viewport.scale_tool"},
+    }};
+    for (std::size_t i = 0; i < tools.size(); ++i) {
+        const ToolChoice& choice = tools[i];
+        const std::string face = iconLabel(*choice.icon, choice.label);
+        if (i > 0) {
+            next(buttonWidth(face), false);
+        }
+        const bool active = tool == choice.tool;
+        if (active) {
+            pushActiveToolStyle(theme);
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4());
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4());
+        }
+        if (ImGui::Button(face.c_str())) {
+            run(session, choice.command);
+        }
+        if (active) {
+            popActiveToolStyle();
+        } else {
+            ImGui::PopStyleColor(2);
+        }
+        drawn.toolButtons[i] = {.rect = rectOfItem(), .active = active};
     }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Rotate", tool == ViewportTool::Rotate)) {
-        run(session, "ith.viewport.rotate_tool");
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Scale", tool == ViewportTool::Scale)) {
-        run(session, "ith.viewport.scale_tool");
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    // The current tool's snapping (ADR-0055 rule 19): each command names the tool.
+
+    // The current tool's snapping (ADR-0055 rule 19): each command names the tool. The toggle and the
+    // step list stay on one row.
     drawn.snapTool = tool;
     const SnapSetting snapping = viewports.snap(tool);
+    const float shown = shownSnapStep(tool, snapping.step);
+    drawn.snapLabel = snapStepLabel(tool, shown);
+    // One width for every step, so the controls after it stay put.
+    const float stepWidth = buttonWidth(dropdownLabel(nullptr, "0.25 m"));
+    next(checkboxWidth("Snap") + style.ItemSpacing.x + stepWidth, true);
     bool snap = snapping.enabled;
     if (ImGui::Checkbox("Snap", &snap)) {
         Value args = Value::object();
@@ -836,10 +889,7 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     }
     drawn.snapToggle = rectOfItem();
     ImGui::SameLine();
-    const float shown = shownSnapStep(tool, snapping.step);
-    drawn.snapLabel = snapStepLabel(tool, shown);
-    ImGui::SetNextItemWidth(ImGui::CalcTextSize("0.25 m").x + ImGui::GetFrameHeight() * 2.0f);
-    if (ImGui::BeginCombo("##snap_step", drawn.snapLabel.c_str())) {
+    if (detail::beginDropdown("##snap_step", dropdownLabel(nullptr, drawn.snapLabel), stepWidth)) {
         for (const float step : snapPresets(tool)) {
             const bool current = std::abs(step - shown) <= step * 1e-4f;
             pushSelectableStyle(current);
@@ -853,12 +903,14 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+
     // Scale is always along the selection's own axes (ADR-0055 rule 13): the toggle doesn't apply.
     drawn.spaceEnabled = tool != ViewportTool::Scale;
+    const bool world = viewports.gizmoSpace() == GizmoSpace::World;
+    const std::string space = dropdownLabel(world ? &icons::kGlobe : &icons::kBox, world ? "World" : "Local");
+    next(buttonWidth(space), false);
     ImGui::BeginDisabled(!drawn.spaceEnabled);
-    const char* space = viewports.gizmoSpace() == GizmoSpace::World ? "World###gizmo_space" : "Local###gizmo_space";
-    if (ImGui::Button(space)) {
+    if (ImGui::Button((space + "###gizmo_space").c_str())) {
         run(session, "ith.viewport.toggle_gizmo_space");
     }
     ImGui::EndDisabled();
@@ -866,16 +918,19 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     drawn.spaceTooltip = drawn.spaceEnabled ? "Gizmo axes: the world's, or the selection's own"
                                             : "Scale is always along the selection's own axes";
     ImGui::SetItemTooltip("%.*s", static_cast<int>(drawn.spaceTooltip.size()), drawn.spaceTooltip.data());
-    ImGui::SameLine();
+
+    next(checkboxWidth("Game View"), false);
     bool gameView = state.gameView;
     if (ImGui::Checkbox("Game View", &gameView)) {
         Value args = Value::object();
         args.set("viewport", Value::string(std::string(instance)));
         run(session, "ith.viewport.game_view", args);
     }
-    ImGui::SameLine();
+
     // What the viewport shows besides the level.
-    if (ImGui::BeginCombo("##show", "Show", ImGuiComboFlags_WidthFitPreview)) {
+    const std::string show = dropdownLabel(&icons::kEye, "Show");
+    next(buttonWidth(show), false);
+    if (detail::beginDropdown("##show", show)) {
         if (ImGui::MenuItem("Grid", nullptr, state.grid)) {
             Value args = Value::object();
             args.set("viewport", Value::string(std::string(instance)));
@@ -886,10 +941,13 @@ void ViewportPanel::drawToolbar(std::string_view instance, const ViewportState& 
     } else {
         drawn.showButton = rectOfItem();
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::Text("Speed %d", state.camera.speedStep);
+
+    // Text, not a menu: the wheel changes the step during a fly.
+    const std::string speed = iconLabel(icons::kGauge, "Speed " + std::to_string(state.camera.speedStep));
+    next(textWidth(speed), true);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(speed.c_str());
+    drawn.speed = rectOfItem();
     ImGui::SetItemTooltip("The fly speed step, 1 to 8: hold the right mouse button and turn the wheel");
 }
 

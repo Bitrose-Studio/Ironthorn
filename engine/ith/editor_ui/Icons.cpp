@@ -1,5 +1,7 @@
 #include "ith/editor_ui/Icons.h"
 
+#include "ith/shapes/ShapeRenderer.h"
+
 #include <array>
 #include <string>
 #include <string_view>
@@ -9,7 +11,7 @@ namespace ith {
 namespace {
 
 // The icons of the built-in commands in the File and Edit menus and the main toolbar.
-constexpr std::array<std::pair<std::string_view, const Icon*>, 17> kCommandIcons{{
+constexpr std::array<std::pair<std::string_view, const Icon*>, 19> kCommandIcons{{
     {"ith.play.keep_simulation_changes", &icons::kKeepChanges},
     {"ith.play.pause", &icons::kPause},
     {"ith.play.play", &icons::kPlay},
@@ -17,6 +19,7 @@ constexpr std::array<std::pair<std::string_view, const Icon*>, 17> kCommandIcons
     {"ith.play.step", &icons::kStep},
     {"ith.play.stop", &icons::kStop},
     {"ith.edit.delete", &icons::kTrash},
+    {"ith.edit.delete_with_children", &icons::kDeleteWithChildren},
     {"ith.edit.duplicate", &icons::kCopy},
     {"ith.edit.redo", &icons::kRedo},
     {"ith.edit.rename", &icons::kPencil},
@@ -27,6 +30,7 @@ constexpr std::array<std::pair<std::string_view, const Icon*>, 17> kCommandIcons
     {"ith.file.open_level", &icons::kFolderOpen},
     {"ith.file.save", &icons::kSave},
     {"ith.file.save_as", &icons::kSaveAll},
+    {"ith.viewport.snap_to_floor", &icons::kSnapToFloor},
 }};
 
 // The icons of the editor's panels.
@@ -59,6 +63,28 @@ std::string iconText(const Icon& icon) {
         text += static_cast<char>(0x80 | (code & 0x3F));
     }
     return text;
+}
+
+std::string iconLabel(const Icon& icon, std::string_view label) {
+    return iconText(icon) + "  " + std::string(label);
+}
+
+std::string dropdownLabel(const Icon* icon, std::string_view label) {
+    return (icon != nullptr ? iconLabel(*icon, label) : std::string(label)) + "  " + iconText(icons::kChevronDown);
+}
+
+const Icon& shapeIcon(Shape shape) noexcept {
+    switch (shape) {
+        case Shape::Cube:
+            return icons::kBox;
+        case Shape::Sphere:
+            return icons::kSphere;
+        case Shape::Plane:
+            return icons::kPlane;
+        case Shape::Cylinder:
+            return icons::kCylinder;
+    }
+    return icons::kEntity;
 }
 
 const Icon* commandIcon(std::string_view id) noexcept {

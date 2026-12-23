@@ -4,6 +4,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -70,7 +71,8 @@ void setColors(ImGuiStyle& style, const ThemeTokens& theme) {
     set(ImGuiCol_TabSelectedOverline, theme.accent);
     set(ImGuiCol_TabDimmed, theme.popup);
     set(ImGuiCol_TabDimmedSelected, theme.panel);
-    set(ImGuiCol_TabDimmedSelectedOverline, withAlpha(theme.accent, 0));
+    // Every panel's selected tab carries the accent line, focused or not.
+    set(ImGuiCol_TabDimmedSelectedOverline, theme.accent);
     set(ImGuiCol_DockingPreview, withAlpha(theme.accent, 160));
     set(ImGuiCol_DockingEmptyBg, theme.background);
     set(ImGuiCol_PlotHistogram, theme.warning); // the Content Browser's problem badge
@@ -106,6 +108,15 @@ std::array<float, 4> linearColor(ThemeColor color) {
             static_cast<float>(color.alpha) / 255.0f};
 }
 
+std::array<float, 4> srgbFromLinear(const std::array<float, 3>& rgb) {
+    const auto encode = [](float value) {
+        // std::clamp keeps a NaN; the comparison turns it into 0.
+        const float linear = value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+        return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+    };
+    return {encode(rgb[0]), encode(rgb[1]), encode(rgb[2]), 1.0f};
+}
+
 void applyTheme(const ThemeTokens& theme, float displayScale) {
     ITH_ASSERT_MSG(ImGui::GetCurrentContext() != nullptr, "applyTheme needs the editor UI's ImGui context");
     ITH_ASSERT_MSG(displayScale > 0.0f, "the display scale is positive");
@@ -118,7 +129,7 @@ void applyTheme(const ThemeTokens& theme, float displayScale) {
     style.WindowPadding = {theme.windowPaddingX, theme.windowPaddingY};
     style.FramePadding = {theme.framePaddingX, theme.framePaddingY};
     style.ItemSpacing = {theme.itemSpacingX, theme.itemSpacingY};
-    style.ItemInnerSpacing = {theme.itemSpacingY, theme.itemSpacingY};
+    style.ItemInnerSpacing = {theme.innerSpacing, theme.innerSpacing};
     style.IndentSpacing = theme.indent;
     style.ScrollbarSize = theme.scrollbarSize;
     style.WindowRounding = theme.windowRounding;
@@ -132,9 +143,20 @@ void applyTheme(const ThemeTokens& theme, float displayScale) {
     style.ChildBorderSize = theme.windowBorder;
     style.PopupBorderSize = theme.windowBorder;
     style.FrameBorderSize = theme.frameBorder;
+    style.TabBarOverlineSize = theme.tabOverline;
     style.ScaleAllSizes(displayScale);
     style.FontSizeBase = theme.fontSize;
     style.FontScaleDpi = displayScale;
+}
+
+void pushFramePadding(float x, float y) {
+    // As ScaleAllSizes scales the style's own sizes: by the display scale, down to whole pixels.
+    const float scale = ImGui::GetStyle().FontScaleDpi;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(std::trunc(x * scale), std::trunc(y * scale)));
+}
+
+void popFramePadding() {
+    ImGui::PopStyleVar();
 }
 
 void pushPrimaryButtonStyle(const ThemeTokens& theme) {
@@ -154,6 +176,16 @@ void pushPrimaryButtonStyle(const ThemeTokens& theme) {
 void popPrimaryButtonStyle() {
     ImGui::PopFont();
     ImGui::PopStyleColor(5);
+}
+
+void pushActiveToolStyle(const ThemeTokens& theme) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    ImGui::PushStyleColor(ImGuiCol_Border, toImGui(theme.accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, toImGui(theme.accent));
+}
+
+void popActiveToolStyle() {
+    ImGui::PopStyleColor(3);
 }
 
 void pushSelectableStyle(bool selected) {

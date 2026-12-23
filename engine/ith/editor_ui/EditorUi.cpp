@@ -127,10 +127,15 @@ Expected<std::unique_ptr<EditorUi>> EditorUi::create(const EditorUiDesc& desc) {
             ImFontConfig icons;
             icons.FontDataOwnedByAtlas = false;
             icons.MergeMode = true;
-            // Icons share one advance, so labels after them line up.
-            icons.GlyphMinAdvanceX = desc.theme.fontSize;
+            // Icons share one advance, so labels after them line up. Sizes and offsets of a merged
+            // font are at the text's size and scale with it.
+            icons.GlyphMinAdvanceX = desc.theme.iconSize;
+            // Centred on the text: Inter's lowercase and capitals together are centred about 0.65 em
+            // below the line's top and its baseline is about 1 em down, while Lucide's icons are
+            // centred half their size above the baseline.
+            icons.GlyphOffset.y = 0.65f * desc.theme.fontSize - (desc.theme.fontSize - 0.5f * desc.theme.iconSize);
             if (io.Fonts->AddFontFromMemoryTTF(fonts.icons.data(), static_cast<int>(fonts.icons.size()),
-                                               desc.theme.fontSize, &icons) == nullptr) {
+                                               desc.theme.iconSize, &icons) == nullptr) {
                 return makeError("editor_ui.font_failed",
                                  "the icon font " + std::string(kEditorIconFontFile) + " could not be loaded");
             }

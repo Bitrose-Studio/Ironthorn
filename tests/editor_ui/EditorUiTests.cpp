@@ -449,6 +449,24 @@ TEST_SUITE("editor_ui.theme") {
         CHECK(panel.w == doctest::Approx(1.0f));
         CHECK(style.Colors[ImGuiCol_TextSelectedBg].w ==
               doctest::Approx(static_cast<float>(theme.selection.alpha) / 255.0f));
+        // Every panel's selected tab has the accent line along its top, focused or not.
+        CHECK(style.TabBarOverlineSize == doctest::Approx(std::trunc(theme.tabOverline * 1.5f)));
+        const std::array<float, 4> accent = srgbColor(theme.accent);
+        for (const ImGuiCol slot : {ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmedSelectedOverline}) {
+            CHECK(style.Colors[slot].x == doctest::Approx(accent[0]));
+            CHECK(style.Colors[slot].y == doctest::Approx(accent[1]));
+            CHECK(style.Colors[slot].z == doctest::Approx(accent[2]));
+            CHECK(style.Colors[slot].w == doctest::Approx(1.0f));
+        }
+
+        // The larger controls' padding scales and rounds down as the style's own sizes do.
+        fixture.frame([&theme] {
+            pushFramePadding(theme.toolbarPaddingX, theme.toolbarPaddingY);
+            CHECK(ImGui::GetStyle().FramePadding.x == doctest::Approx(std::trunc(theme.toolbarPaddingX * 1.5f)));
+            CHECK(ImGui::GetStyle().FramePadding.y == doctest::Approx(std::trunc(theme.toolbarPaddingY * 1.5f)));
+            popFramePadding();
+            CHECK(ImGui::GetStyle().FramePadding.y == doctest::Approx(std::trunc(theme.framePaddingY * 1.5f)));
+        });
 
         // A display scale change through the UI rebuilds the sizes from the tokens, not from the
         // scaled ones.
@@ -458,6 +476,26 @@ TEST_SUITE("editor_ui.theme") {
         fixture.ui->setDisplayScale(1.0f);
         CHECK(ImGui::GetStyle().WindowPadding.x == doctest::Approx(theme.windowPaddingX));
         fixture.frame(drawWindow);
+    }
+
+    TEST_CASE("a linear colour is sRGB-encoded for a swatch, each channel clamped to 0..1") {
+        const std::array<float, 4> grey = srgbFromLinear({0.0f, 0.5f, 1.0f});
+        CHECK(grey[0] == doctest::Approx(0.0f));
+        CHECK(grey[1] == doctest::Approx(0.7354f).epsilon(0.001));
+        CHECK(grey[2] == doctest::Approx(1.0f));
+        CHECK(grey[3] == doctest::Approx(1.0f));
+        // The linear segment near black, and the inverse of linearColor.
+        CHECK(srgbFromLinear({0.001f, 0.0f, 0.0f})[0] == doctest::Approx(0.01292f));
+        const std::array<float, 4> linear = linearColor({.rgb = 0x80C040});
+        const std::array<float, 4> back = srgbFromLinear({linear[0], linear[1], linear[2]});
+        CHECK(back[0] == doctest::Approx(128.0f / 255.0f).epsilon(0.001));
+        CHECK(back[1] == doctest::Approx(192.0f / 255.0f).epsilon(0.001));
+        CHECK(back[2] == doctest::Approx(64.0f / 255.0f).epsilon(0.001));
+        // Out of range and NaN: clamped, NaN as 0.
+        const std::array<float, 4> clamped = srgbFromLinear({-1.0f, 4.0f, std::nanf("")});
+        CHECK(clamped[0] == 0.0f);
+        CHECK(clamped[1] == doctest::Approx(1.0f));
+        CHECK(clamped[2] == 0.0f);
     }
 
     TEST_CASE("the default theme's text has a contrast of at least 4.5 to 1 on the surfaces it is drawn on") {

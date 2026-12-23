@@ -5,6 +5,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace ith::detail {
@@ -13,6 +15,43 @@ UiRect rectOfItem() {
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
     return {.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
+}
+
+bool beginDropdown(const char* id, const std::string& face, float width) {
+    // The chevron is part of the face: no arrow button.
+    // NOLINTNEXTLINE(bugprone-signed-bitwise): ImGui's flags are int enums
+    ImGuiComboFlags flags = ImGuiComboFlags_NoArrowButton;
+    if (width > 0.0f) {
+        ImGui::SetNextItemWidth(width);
+    } else {
+        flags |= ImGuiComboFlags_WidthFitPreview; // NOLINT(bugprone-signed-bitwise): ImGui's flags are int enums
+    }
+    return ImGui::BeginCombo(id, face.c_str(), flags);
+}
+
+namespace {
+
+// The separator's line width: one pixel at display scale 1.
+float separatorLineWidth() {
+    return std::max(1.0f, std::trunc(ImGui::GetStyle().FontScaleDpi));
+}
+
+} // namespace
+
+float toolbarSeparatorWidth() {
+    return separatorLineWidth() + ImGui::GetStyle().ItemSpacing.x;
+}
+
+void toolbarSeparator() {
+    const float height = ImGui::GetFrameHeight();
+    const float width = separatorLineWidth();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float x = std::trunc(at.x);
+    const float inset = std::trunc(height * 0.2f);
+    ImGui::GetWindowDrawList()->AddRectFilled({x, at.y + inset}, {x + width, at.y + height - inset},
+                                              ImGui::GetColorU32(ImGuiCol_Separator));
+    ImGui::Dummy({width, height});
+    ImGui::SameLine();
 }
 
 serialization::Value argsWith(std::string_view key, std::string_view value) {

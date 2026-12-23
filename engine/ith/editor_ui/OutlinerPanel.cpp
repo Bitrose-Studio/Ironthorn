@@ -81,20 +81,7 @@ void drawDropMarker(DropZone zone) {
 
 const Icon& outlinerIcon(const World& world, Entity entity) {
     const auto* renderer = world.get<const ShapeRenderer>(entity);
-    if (renderer == nullptr) {
-        return icons::kEntity;
-    }
-    switch (renderer->shape) {
-        case Shape::Cube:
-            return icons::kBox;
-        case Shape::Sphere:
-            return icons::kSphere;
-        case Shape::Plane:
-            return icons::kPlane;
-        case Shape::Cylinder:
-            return icons::kCylinder;
-    }
-    return icons::kEntity;
+    return renderer != nullptr ? shapeIcon(renderer->shape) : icons::kEntity;
 }
 
 OutlinerPanel::OutlinerPanel(EditorSession& session) : m_session(&session), m_model(session) {}
@@ -171,7 +158,7 @@ void OutlinerPanel::drawSearch() {
     std::array<char, 256> search{};
     m_search.copy(search.data(), search.size() - 1);
     ImGui::SetNextItemWidth(clearable ? -(clearWidth + ImGui::GetStyle().ItemSpacing.x) : -FLT_MIN);
-    const std::string hint = iconText(icons::kSearch) + "  Search";
+    const std::string hint = iconLabel(icons::kSearch, "Search");
     if (ImGui::InputTextWithHint("##search", hint.c_str(), search.data(), search.size())) {
         m_search = search.data();
         m_model.setFilter(m_search);
@@ -195,7 +182,7 @@ void OutlinerPanel::drawLevelRow() {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    const std::string label = iconText(icons::kMap) + "  " + m_session->document().name();
+    const std::string label = iconLabel(icons::kMap, m_session->document().name());
     ImGui::TextUnformatted(label.c_str());
     m_levelRow = rectOfItem();
 }
@@ -207,7 +194,7 @@ void OutlinerPanel::drawContextMenu() {
     // While playing the structure is read-only; values of the game world can be kept (spec 3.12).
     if (m_session->play() != nullptr) {
         const Expected<void> enabled = m_session->commands().canInvoke(*m_session, kKeepSimulationChanges);
-        const std::string label = iconText(icons::kKeepChanges) + "  Keep Simulation Changes";
+        const std::string label = iconLabel(icons::kKeepChanges, "Keep Simulation Changes");
         if (ImGui::MenuItem(label.c_str(), nullptr, false, enabled.hasValue())) {
             // A user's gesture: the shell's prompt, when registered, shows the result.
             if (const Expected<serialization::Value> kept =
@@ -224,7 +211,7 @@ void OutlinerPanel::drawContextMenu() {
     }
     if (ImGui::BeginMenu("Add Shape")) {
         for (const ShapeChoice& choice : kShapeChoices) {
-            const std::string name(choice.name);
+            const std::string name = iconLabel(shapeIcon(choice.shape), choice.name);
             if (ImGui::MenuItem(name.c_str())) {
                 // In front of the default viewport's camera; the new entity becomes the selection.
                 if (Expected<serialization::Value> created =
@@ -302,7 +289,7 @@ void OutlinerPanel::drawNode(const TreeRow& row, const OutlinerEntry& entry) {
     // The handle is of the world the rows were built from: update() rebuilds them when Play or Stop
     // switches the active world. A command run during this draw can despawn the entity; its stale
     // handle then gives the entity icon until the next frame's rebuild.
-    const std::string label = iconText(outlinerIcon(m_session->active().world, entry.entity)) + "  " + entry.label;
+    const std::string label = iconLabel(outlinerIcon(m_session->active().world, entry.entity), entry.label);
     pushSelectableStyle(selected);
     const bool open = ImGui::TreeNodeEx("##node", flags, "%s", label.c_str());
     popSelectableStyle();

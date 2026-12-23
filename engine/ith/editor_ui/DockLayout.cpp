@@ -126,7 +126,8 @@ std::string panelWindowName(const PanelRegistry& panels, std::string_view instan
     return name + panels.title(instance) + std::string(kIdSeparator) + std::string(instance);
 }
 
-DockLayout::DockLayout(EditorSession& session) : m_session(&session) {
+DockLayout::DockLayout(EditorSession& session, const ThemeTokens& theme)
+    : m_session(&session), m_tabPaddingX(theme.tabPaddingX), m_tabPaddingY(theme.tabPaddingY) {
     session.layouts().setReadBack([this] { readBack(); });
 }
 
@@ -274,7 +275,11 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
     if (rebuild) {
         build();
     }
+    // The tab bars are laid out and drawn here and their height read again as each panel begins, so
+    // both see the tabs' padding; the panels' content keeps the frame padding.
+    pushFramePadding(m_tabPaddingX, m_tabPaddingY);
     ImGui::DockSpace(m_dockSpace, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+    popFramePadding();
     ImGui::End();
 
     // A dock node that holds a panel shows neither the window menu button at the left of its tab
@@ -297,7 +302,10 @@ void DockLayout::draw(float bottomReserved, float topReserved) {
         bool keepOpen = true;
         const std::string name = panelWindowName(panels, instance);
         ImGui::SetNextWindowClass(&panelClass);
-        if (ImGui::Begin(name.c_str(), &keepOpen) && resolved->panel->draw) {
+        pushFramePadding(m_tabPaddingX, m_tabPaddingY);
+        const bool visible = ImGui::Begin(name.c_str(), &keepOpen);
+        popFramePadding();
+        if (visible && resolved->panel->draw) {
             resolved->panel->draw(instance);
         }
         ImGui::End();

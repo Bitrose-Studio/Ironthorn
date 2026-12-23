@@ -137,6 +137,11 @@ The generator reads a restricted syntax and refuses anything else with a `file:l
 An unknown, duplicated or misplaced attribute is a generation error. Text values are plain
 string literals.
 
+The editor reads one `Meta` key: `Editor` on a field picks its editor in the Details panel and
+shows it on the field's own row. Its one value so far is `"Color"`, on a `Vec3` of linear RGB
+(`ShapeRenderer::color`): R, G and B fields and a swatch of the colour
+([Editor UI](editor-ui.md#details)). Other values keep the type's usual editor on that row.
+
 **Shipping** builds keep names, ids, layout, flags, `Min`, `Max`, `Unit` and `FormerName`, and
 compile out the human-facing text: `Category`, `DisplayName`, `Tooltip` and `Meta` are empty.
 

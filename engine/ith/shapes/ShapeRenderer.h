@@ -34,7 +34,8 @@ struct ShapeRenderer {
     ITH_FIELD()
     Shape shape = Shape::Cube;
     // The shape's colour, linear RGB (ADR-0006 rule 8), each channel usually in [0, 1].
-    ITH_FIELD()
+    // Meta(Editor = "Color"): editors show it as a colour.
+    ITH_FIELD(Meta(Editor = "Color"))
     Vec3 color{0.8f, 0.8f, 0.8f};
 };
 

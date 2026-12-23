@@ -249,9 +249,16 @@ caller, so registering or importing the same RHI texture again must start from t
   `WindowDisplayScaleChanged`; fonts follow without rebuilding the atlas, since ImGui rasterizes
   glyphs on demand. Besides ImGui's colours, the tokens hold the viewport's, the gizmo's and Play In
   Editor's (`playActive`, `playSimulate`, `playPaused`).
-- **The look** (`defaultDarkTheme()`): flat dark grey surfaces, 4 px corners, 1 px borders on
-  windows and controls, 13 px text and 12 px monospace, and one lime accent (`#B8E34A`). The accent
-  means "primary or active": primary buttons, the focused tab's overline, check marks, drop targets
+- **The look** (`defaultDarkTheme()`): flat dark grey surfaces, 4 px corners on controls, tabs and
+  popups (none on docked windows), 1 px borders on windows and controls, 14 px text, 13 px
+  monospace and 16 px icons, and one lime accent (`#B8E34A`). Controls have 8 x 5 px of padding
+  (24 px tall), items are 8 px apart across and 6 px down, and the parts of one control (a check
+  box and its label, a vector's fields) 4 px. The larger controls take more padding through
+  `pushFramePadding(x, y)` / `popFramePadding()`, which scale it by the display scale as
+  `applyTheme` does: the panels' tabs (`tabPaddingX`, `tabPaddingY`: 10 x 7, 28 px tall) and the
+  main toolbar's buttons and menus (`toolbarPaddingX`, `toolbarPaddingY`: the same). The accent
+  means "primary or active": primary buttons, the 2 px line along the top of every panel's
+  selected tab (`tabOverline`), the current transform tool's outline, check marks, drop targets
   and focus. Selected tree rows, list rows, tiles, combo choices and text take `selection`
   (`#34431F`, a dark lime) and keep it under the pointer. No status, axis or play colour is close
   to the accent: Playing is violet (`#C678DD`), Simulating blue, Paused amber, and the axes are red
@@ -273,16 +280,24 @@ caller, so registering or importing the same RHI texture again must start from t
   one. ImGui's bundled stb_truetype rasterizes only these pinned fonts; fonts a user picks would
   need FreeType first.
 - **Icons** (`Icons.h`): Lucide's icon font, merged into the text fonts, so an icon is text
-  (`iconText(icons::kSave)`). Inter has glyphs of its own in the Unicode Private Use Area, where
+  (`iconText(icons::kSave)`). It is merged at `iconSize` (16 px beside 14 px text), every icon one
+  `iconSize` wide, and moved down so it is centred on the text beside it. `iconLabel(icon, label)`
+  is the one way to put an icon before a label: the icon, two spaces and the label, on buttons,
+  tabs, menu items, tree rows and toolbars. `dropdownLabel(icon, label)` is the face of a dropdown:
+  the icon and label, two spaces and the `chevron-down` icon, which replaces ImGui's arrow button.
+  Inter has glyphs of its own in the Unicode Private Use Area, where
   Lucide's icons are, so the text fonts leave that area out (`GlyphExcludeRanges`) and the icons
   show. Panels name icons only through `Icons.h`, never by codepoint, because
   Lucide moves codepoints between releases; a test checks every entry against the pinned
   `codepoints.json`. `commandIcon(id)` gives the icon a menu shows for a command, and
   `panelIcon(id)` the icon of a panel (by panel id, not instance id) on its tab and in the Window
   menu: Viewport `monitor`, Outliner `list-tree`, Details `sliders-horizontal`, Content Browser
-  `folder-tree`, Output Log `scroll-text`. The main toolbar's transform tools are `move`,
-  `rotate-3d` and `scale-3d`, its layout menu `layout-dashboard`, Help > About `info`, and Details'
-  scale lock `lock` and `lock-open`.
+  `folder-tree`, Output Log `scroll-text`. The transform tools are `move`, `rotate-3d` and
+  `scale-3d`, the layout menu `layout-dashboard`, Help > About and the status bar's message
+  `info`, Details' scale lock `lock` and `lock-open`, the viewport toolbar's gizmo space `globe`
+  (World) or `box` (Local), its Show menu `eye` and its speed `gauge`, Delete with Children `trash`
+  and Snap to Floor `arrow-down-to-line`. A shape's icon (`shapeIcon`, `Icons.h`) marks it
+  in the Outliner, Add Shape and the Place menu.
 
 The build copies the font files and their licences (`Inter-LICENSE.txt`, `JetBrainsMono-OFL.txt`,
 `Lucide-LICENSE.txt`) to `fonts/` next to the executables ([third-party code](third-party.md)).
@@ -335,18 +350,22 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
 - the **main toolbar**, a strip under the menu bar over the whole window with, left to right, the
   **Place** menu, the **transform tool** buttons, the play controls
   ([Play In Editor](#play-in-editor)) and, at its right end, the **layout menu**; the dock space
-  starts right below it. The toolbar and the status bar are exactly as tall as the shell reserves
-  for them (one frame height plus the window padding, and one frame height): ImGui grows a window
-  to its minimum size (`style.WindowMinSize`, 32 units), which is taller, so the shell lowers that
-  minimum while it begins them; before, the toolbar covered the top of the right column's tab bar.
+  starts right below it. Its controls take the theme's toolbar padding, and thin vertical lines
+  (`detail::toolbarSeparator`) part its groups. The toolbar and the status bar are exactly as tall
+  as the shell reserves for them (the height of their controls plus the window padding, half above
+  and half below): ImGui grows a window to its minimum size (`style.WindowMinSize`, 32 units), so
+  the shell lowers that minimum while it begins them; once, the toolbar covered the top of the
+  right column's tab bar that way.
   Place is the place-actor menu of
   [ADR-0008](../decisions/0008-editor-familiar-to-unreal-developers.md) rule 2: Cube, Sphere, Plane
   and Cylinder, each adding a shape as the Outliner's [Add Shape](#viewport) does (one undo entry,
   the new entity selected), its result shown in the status bar. It is disabled, with the reason as
   its tooltip, while `ith.entity.create` can't run: while playing, during an interaction or while a
   level is being opened. `EditorShellState::place` tells tests whether it was enabled and where its
-  button and items were. The transform tool buttons (`transformToolButtons`) show the Translate,
-  Rotate and Scale icons, the current tool's button in the selection colour, and run
+  button and items were. Place and the layout menu are dropdowns (`dropdownLabel`: icon, label and
+  chevron); Place's shapes have their icons. The transform tool buttons (`transformToolButtons`)
+  are squares showing the Translate, Rotate and Scale icons, the current tool's in the selection
+  colour with an accent outline and icon, and run
   `ith.viewport.translate_tool`, `rotate_tool` and `scale_tool`, the commands of the viewport
   toolbar's own tool buttons, which stay; their tooltips name the keymap's chord (W, E, R). The
   layout menu shows the layout last loaded and lists the named layouts, the default first, as
@@ -370,7 +389,9 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   the layout session's current layout with DockBuilder, draws every open panel and reads what the
   user arranges back into the layout session. A dock node's tab bar has no window menu button and
   no button that closes all its tabs; each tab has its own close button, which runs Close Panel.
-  A tab shows the panel's icon before its title: the window is named
+  The tabs take the theme's tab padding, so the tab bars are taller than the panels' controls
+  (`DockLayout` pushes it around the dock space and each panel's `Begin`, given the theme at
+  construction). A tab shows the panel's icon before its title: the window is named
   `panelWindowName(panels, instance)`, `"<icon>  <title>###<instance id>"`. ImGui hashes only
   what follows `###`, so the window's id, the read-back (ADR-0040 rule 11) and the layout files
   depend on the instance id alone;
@@ -378,7 +399,8 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   press (a release would first close the open drawer as a click outside it), with the keymap's chord
   in its tooltip; the document's title (`documentTitle`: the level's name, `EditorDocument::name()`,
   with " *" for unsaved changes); while a play session exists, its state chip ("Playing 0:12.4");
-  and the last menu or toolbar command or its error.
+  and the last menu or toolbar command after the `info` icon, or its error after the `triangle-alert`
+  icon in the theme's `warning` colour (`EditorShellState::statusIcon` tells tests which).
 
 The window keeps the operating system's title bar (ADR-0029 rule 16). Its title is
 `editorWindowTitle(session)`: the document's title as the status bar shows it, the project's name
@@ -492,14 +514,33 @@ goes to stderr only.
 - **Header.** The name field (disabled when more than one entity is selected) and
   the Enabled check box; below them **Add Component**, a primary button opening a searchable list of
   the component types the selection can take, grouped by category.
-- **Rows.** Each component is a framed group with a Remove button. Below it come its properties:
-  a name, with the field's tooltip, and a value editor. A row that isn't at its default value has
-  a Reset to Default button.
+- **Rows.** Each component is a framed group whose header spans the row, its name in full, with a
+  Remove button at the header's right end. Below it come its properties: a name, with the field's
+  tooltip, and a value editor. A row that isn't at its default value has a Reset to Default button.
+  A row's buttons (a list's Add and Clear, an element's Remove, Reset to Default) are square icon
+  buttons, one frame high, at the right end of the value column. `removeButtonRect` tells tests
+  where a component's Remove button was drawn.
 
-Each of the three fields of a `Vec3`, `DVec3` or `Quat` editor has a bar on its left edge in the
-theme's `gizmoAxisX`, `gizmoAxisY` or `gizmoAxisZ`, the colours of the gizmo's handles; on a colour
-stored as a `Vec3` (`ShapeRenderer::color`) they read as red, green and blue. `axisTags` tells tests
-what was drawn.
+Each of the three fields of a `Vec3`, `DVec3` or `Quat` editor starts with a tag: its letter, X, Y
+or Z, in the theme's `gizmoAxisX`, `gizmoAxisY` or `gizmoAxisZ` (the colours of the gizmo's handles)
+on a quarter-strength tint of that colour, inside the field's outline. A `Vec3` field with
+`Meta(Editor = "Color")` (`ShapeRenderer::color`) is a colour: R, G and B fields tagged in the same
+colours, and a swatch of it at the right end of its name cell (as the scale lock is, so the fields
+keep the whole value cell), sRGB-encoded from the stored linear value (`srgbFromLinear`). The swatch
+opens nothing, and isn't drawn for differing values; `colorSwatchRect` tells tests where it was.
+`axisTags` tells tests where the tags and their fields were drawn, and their letters.
+
+A number in these fields shows as few decimals as show its value, up to three (two for rotation):
+0.75 as `0.75`, 2.449 as `2.449`, 1 as `1.0` (`trimmedFormat`). A value that rounds to zero shows
+`0.0`, never `-0.0`. Where the field is too narrow for that text (Details in its default width), the
+number is rounded to fewer decimals, down to none: 2.449 shows `2.45`, 123.4 shows `123` and a
+rotation of -90 shows `-90`. Where even the whole number is too wide, ImGui clips it. Whenever a
+field shows less than that text, its tooltip has it in full. The display doesn't round what a drag
+writes (`ImGuiSliderFlags_NoRoundToFormat`): a drag moves the value by the field's speed per pixel
+(0.05 for lengths and scales, 0.5° for rotation), so a field showing `1.0` still moves in 0.05
+steps, and a field showing a rounded `2.45` doesn't write 2.45 back. What a drag writes isn't
+rounded to three decimals either: at whole-pixel moves its steps are already that coarse, and
+rounding each frame would stall a slow (Alt) drag, whose per-frame step can be smaller.
 
 **Scale lock.** The scale of a `Transform` (Location, Rotation and Scale of `LocalTransform`) has a
 lock toggle at the right of its name: a closed lock while it is on, an open one while it is off (the
@@ -772,14 +813,21 @@ or scale cubes, the swept arc's point count, and the drag's text and where its b
 
 | Control | Command |
 |---|---|
-| Translate, Rotate, Scale | `ith.viewport.translate_tool`, `rotate_tool`, `scale_tool` |
+| Translate, Rotate, Scale (buttons with an icon and the tool's name, the current one in the active tool style) | `ith.viewport.translate_tool`, `rotate_tool`, `scale_tool` |
 | Snap, and the step, for the current tool | `ith.viewport.set_snap` with that `tool` and `enabled` or `step` |
 | World / Local | `ith.viewport.toggle_gizmo_space` (also Ctrl + Grave); disabled in the Scale tool |
 | Game View | `ith.viewport.game_view` with the instance as `viewport` |
 | Show, a menu: Grid (checked while on) | `ith.viewport.toggle_grid` with the instance as `viewport` |
-| Speed *n* | shows the camera's fly speed step (the wheel with RMB held changes it) |
+| Speed *n* (text with the `gauge` icon) | shows the camera's fly speed step (the wheel with RMB held changes it) |
 
-The Snap toggle and the step list show the current tool's snapping
+The step list, World / Local and Show are dropdowns (`dropdownLabel`); World / Local stays a
+button that toggles the space, its chevron marking it as a choice of two. Thin vertical lines
+part the groups. A viewport too narrow for one row wraps the toolbar: a group that doesn't fit in
+what is left of a row starts the next one (the Snap toggle and its step list move together), so no
+control is cut off, and the image starts under the last row. The current tool's button, here and
+on the main toolbar, has the active tool style (`pushActiveToolStyle`: the selection colour's
+fill, an accent outline and accent text and icon). The Snap toggle and the step list show the
+current tool's snapping
 ([ADR-0055](../decisions/0055-editor-viewport-rotate-and-scale-gizmos.md) rule 19), with that
 tool's presets (`snapPresets(tool)`, in `set_snap`'s units): 0.01, 0.05, 0.1, 0.25, 0.5 and 1 m for
 Translate (`0.1 m`); 1, 5, 10, 15, 30, 45 and 90° for Rotate (`10°`); 0.05, 0.1, 0.25, 0.5 and 1
@@ -787,8 +835,9 @@ for Scale (`0.25`). Switching the tool switches what they show; each tool keeps 
 The World / Local button is disabled in the Scale tool, with the tooltip "Scale is always along the
 selection's own axes" (rule 13); the space it shows still applies to Translate and Rotate.
 `drawnToolbar(instance)` tells tests which tool's snapping was shown, the step's label, whether
-the space button was enabled, and where the Snap toggle, the space button and the Show menu's button
-or Grid item were.
+the space button was enabled, where the tool buttons (and which was the current one), the Snap
+toggle, the space button, the Show menu's button or Grid item and the speed text were, and how many
+rows the toolbar took.
 
 A refused command is logged in the category `Viewport`.
 
@@ -823,8 +872,9 @@ state; the drawer is never in a layout.
   asset view side by side with a splitter, the path bar (`Content › Meshes › Rocks`, a click on a
   segment goes there) and a status line (`<n> items`, `<m> selected`, `<p> problems`, which shows
   the Problems filter, and the last notice: a file operation's result, why one was refused, or
-  "Importing <n> files…"). An empty folder says "This folder is empty. Drop files here or use
-  Import."
+  "Importing <n> files…"). An empty folder shows a large folder icon centred in the asset view
+  over two lines, "This folder is empty." and "Drop files here or use Import."; a search without
+  matches shows a search icon over "No items match".
   The tree and the asset view draw only their visible rows through list clippers; grid tiles show
   the type icon (chosen by category; folders and problem entries have their own), the label on two
   lines at most ending in "…", and a warning icon on items with problems; the tooltip names the
@@ -1123,8 +1173,15 @@ and 1 when it failed.
   null device (atlas creation and partial updates, a growing atlas destroying its old texture,
   upload buffer growth, scissor clamping, recorded commands, user textures and their shared
   scene/UI graph imports, stale-id handling, released GPU objects); the theme, its text contrast
-  and the fonts; Details' axis bars (one per field, in axis order, each starting its field) and its
-  Add Component label; the shell's menus, chords, status and which button is primary; the File
+  and the fonts, the selected tabs' accent line and the larger controls' padding; the sRGB encoding
+  of a linear colour for a swatch; Details' axis tags (one per field, in axis order, each starting
+  its field), a colour row's swatch and R, G and B tags (a typed value reaching its channel) and its
+  Add Component label; the fields' decimals (`trimmedFormat`) and, at the default dock width, 0.75,
+  2.449 (as 2.45) and -0 shown whole in their fields; a component's Remove button clicked over its
+  spanning header; the icon and label gap and the dropdown face; the toolbar's and status bar's
+  heights and the tabs' height; the current tool's accent on both toolbars; the status bar's info
+  and warning icons; the viewport toolbar wrapping at 480 px with Show and Speed visible and Show
+  still working; the shell's menus, chords, status and which button is primary; the File
   dialogs (`FileDialogTests.cpp`: Open Level, Save Level As and the unsaved-changes question through
   the File menu and the keys; and the gesture sweep: every File and Edit menu item, Keep Simulation
   Changes, every command the engine keymap binds, the toolbar's buttons (from `transformToolButtons`

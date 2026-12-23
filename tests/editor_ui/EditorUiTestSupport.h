@@ -245,6 +245,27 @@ struct UiFixture {
     std::uint64_t timeNs = 1'000'000'000;
 };
 
+// Whether the last UI frame drew a vertex in `color` (an sRGB colour, as srgbColor gives it) inside
+// `rect`: a fill, an outline or a glyph in that colour there. Reads ImGui's draw data, which is kept
+// until the next frame begins.
+inline bool drewColorIn(const UiRect& rect, const ThemeColor& color) {
+    const std::array<float, 4> rgba = srgbColor(color);
+    const ImU32 packed = ImGui::ColorConvertFloat4ToU32(ImVec4(rgba[0], rgba[1], rgba[2], rgba[3]));
+    const ImDrawData* data = ImGui::GetDrawData();
+    if (data == nullptr) {
+        return false;
+    }
+    for (const ImDrawList* list : data->CmdLists) {
+        for (const ImDrawVert& vertex : list->VtxBuffer) {
+            if (vertex.col == packed && vertex.pos.x >= rect.x && vertex.pos.x <= rect.x + rect.width &&
+                vertex.pos.y >= rect.y && vertex.pos.y <= rect.y + rect.height) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // The text one UI frame of `fixture` draws through ImGui's text widgets while `draw` runs (labels
 // drawn straight into a draw list are not in it). It depends on ImGui internals of the pinned
 // version: the log-to-buffer mode and GImGui->LogBuffer of imgui_internal.h, which LogFinish clears,

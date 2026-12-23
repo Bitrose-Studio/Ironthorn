@@ -48,8 +48,8 @@ class World;
 // The note at the top of the Outliner while it lists the game world.
 inline constexpr std::string_view kOutlinerPlayNote = "Game world \xC2\xB7 changes are lost on Stop";
 
-// The icon of an entity's Outliner row: the shape its ShapeRenderer draws (icons::kBox for a cube,
-// kSphere, kPlane, kCylinder), else icons::kEntity, also for a stale handle.
+// The icon of an entity's Outliner row: the shape its ShapeRenderer draws (shapeIcon), else
+// icons::kEntity, also for a stale handle.
 [[nodiscard]] const Icon& outlinerIcon(const World& world, Entity entity);
 
 class OutlinerPanel {

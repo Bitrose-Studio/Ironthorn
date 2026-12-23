@@ -8,10 +8,13 @@
 // panel needs it.
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace ith {
+
+enum class Shape : std::uint8_t; // ith/shapes/ShapeRenderer.h
 
 // A Lucide icon: its name in Lucide's catalogue and its codepoint in the pinned font.
 struct Icon {
@@ -28,6 +31,8 @@ inline constexpr Icon kSaveAll{"save-all", 0xE40F};
 inline constexpr Icon kUndo{"undo-2", 0xE2A1};
 inline constexpr Icon kRedo{"redo-2", 0xE2A0};
 inline constexpr Icon kTrash{"trash-2", 0xE18E};
+inline constexpr Icon kDeleteWithChildren{"trash", 0xE18D};
+inline constexpr Icon kSnapToFloor{"arrow-down-to-line", 0xE455};
 inline constexpr Icon kCopy{"copy", 0xE09E};
 inline constexpr Icon kPencil{"pencil", 0xE1F9};
 inline constexpr Icon kSelectAll{"square-dashed-mouse-pointer", 0xE509};
@@ -81,22 +86,93 @@ inline constexpr Icon kLayout{"layout-dashboard", 0xE1C1};
 inline constexpr Icon kInfo{"info", 0xE0F9};
 inline constexpr Icon kLock{"lock", 0xE10B};
 inline constexpr Icon kUnlock{"lock-open", 0xE10C};
+// The viewport toolbar's gizmo space, Show menu and camera speed, and the chevron of every dropdown.
+inline constexpr Icon kGlobe{"globe", 0xE0E8};
+inline constexpr Icon kEye{"eye", 0xE0BA};
+inline constexpr Icon kGauge{"gauge", 0xE1BF};
+inline constexpr Icon kChevronDown{"chevron-down", 0xE06D};
 
 // Every icon above, for the codepoint check.
-inline constexpr std::array kAll{
-    kFilePlus,       kFolderOpen,   kSave,      kSaveAll,  kUndo,   kRedo,         kTrash,    kCopy,
-    kPencil,         kSelectAll,    kCircleX,   kPlus,     kReset,  kSearch,       kClose,    kFolder,
-    kFile,           kFileQuestion, kFileText,  kMap,      kBox,    kImage,        kMusic,    kWarning,
-    kRefresh,        kGrid,         kList,      kFilter,   kSort,   kChevronRight, kImport,   kFolderPlus,
-    kFolders,        kPlay,         kSimulate,  kPause,    kStop,   kStep,         kPossess,  kEject,
-    kKeepChanges,    kSphere,       kPlane,     kCylinder, kEntity, kViewport,     kOutliner, kDetails,
-    kContentBrowser, kOutputLog,    kTranslate, kRotate,   kScale,  kLayout,       kInfo,     kLock,
-    kUnlock};
+inline constexpr std::array kAll{kFilePlus,
+                                 kFolderOpen,
+                                 kSave,
+                                 kSaveAll,
+                                 kUndo,
+                                 kRedo,
+                                 kTrash,
+                                 kCopy,
+                                 kPencil,
+                                 kSelectAll,
+                                 kCircleX,
+                                 kPlus,
+                                 kReset,
+                                 kSearch,
+                                 kClose,
+                                 kFolder,
+                                 kFile,
+                                 kFileQuestion,
+                                 kFileText,
+                                 kMap,
+                                 kBox,
+                                 kImage,
+                                 kMusic,
+                                 kWarning,
+                                 kRefresh,
+                                 kGrid,
+                                 kList,
+                                 kFilter,
+                                 kSort,
+                                 kChevronRight,
+                                 kImport,
+                                 kFolderPlus,
+                                 kFolders,
+                                 kPlay,
+                                 kSimulate,
+                                 kPause,
+                                 kStop,
+                                 kStep,
+                                 kPossess,
+                                 kEject,
+                                 kKeepChanges,
+                                 kSphere,
+                                 kPlane,
+                                 kCylinder,
+                                 kEntity,
+                                 kViewport,
+                                 kOutliner,
+                                 kDetails,
+                                 kContentBrowser,
+                                 kOutputLog,
+                                 kTranslate,
+                                 kRotate,
+                                 kScale,
+                                 kLayout,
+                                 kInfo,
+                                 kLock,
+                                 kUnlock,
+                                 kGlobe,
+                                 kEye,
+                                 kGauge,
+                                 kChevronDown,
+                                 kDeleteWithChildren,
+                                 kSnapToFloor};
 
 } // namespace icons
 
 // The icon as UTF-8 text.
 [[nodiscard]] std::string iconText(const Icon& icon);
+
+// The icon, two spaces and `label`: the one gap between an icon and its label on buttons, tabs, menu
+// items, tree rows and toolbars.
+[[nodiscard]] std::string iconLabel(const Icon& icon, std::string_view label);
+
+// A dropdown's face: the icon and label as iconLabel() gives them (the label alone when `icon` is
+// null), two spaces and the chevron-down icon.
+[[nodiscard]] std::string dropdownLabel(const Icon* icon, std::string_view label);
+
+// The icon of a shape: icons::kBox for a cube, kSphere, kPlane, kCylinder; the Outliner's rows and the
+// Add Shape and Place menus show it.
+[[nodiscard]] const Icon& shapeIcon(Shape shape) noexcept;
 
 // The icon of the command `id` in menus and toolbars, or null when it has none.
 [[nodiscard]] const Icon* commandIcon(std::string_view id) noexcept;

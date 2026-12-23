@@ -159,6 +159,9 @@ struct EditorShellState {
     // The id of the last command chosen from a menu, and its result.
     std::string lastCommand;
     Expected<void> lastResult;
+    // The icon the status bar showed before its message: icons::kWarning in the theme's warning
+    // colour after a failure, icons::kInfo otherwise; nullptr while the message is empty.
+    const Icon* statusIcon = nullptr;
     // The Save Layout As dialog: open it on the next frame, its name field, and whether it asks to
     // overwrite an existing layout.
     bool openSaveLayout = false;

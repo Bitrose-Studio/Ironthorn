@@ -4,6 +4,7 @@
 #include "ith/editor_core/EditorSession.h"
 #include "ith/editor_core/PanelRegistry.h"
 #include "ith/editor_ui/Icons.h"
+#include "ith/foundation/Assert.h"
 #include "ith/foundation/Log.h"
 #include "ith/foundation/StringUtils.h"
 #include "ith/math/Transform.h"
@@ -15,8 +16,11 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <charconv>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <system_error>
 #include <vector>
 
 namespace ith {
@@ -50,6 +54,48 @@ void report(const Expected<void>& result) {
 }
 
 constexpr const char* kMultipleValues = "Multiple Values";
+
+// The layout of the rows: the name and value columns' shares of the width, and a nested row's indent
+// per depth as a share of ImGui's IndentSpacing.
+constexpr float kNameColumnShare = 0.38f;
+constexpr float kValueColumnShare = 0.62f;
+constexpr float kNestedIndentShare = 0.75f;
+// An axis tag's width as a share of the font size, and how much of its axis colour tints it.
+constexpr float kAxisTagShare = 0.8f;
+constexpr float kAxisTagTint = 0.25f;
+
+// A number field's formats by decimals (trimmedFormat).
+constexpr std::array<const char*, 4> kDecimalFormats = {"%.0f", "%.1f", "%.2f", "%.3f"};
+
+// `value` as fixed-point text with `decimals` decimals, as the field's format prints it.
+std::string fixedText(double value, std::size_t decimals) {
+    std::array<char, 64> buffer{};
+    const std::to_chars_result result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
+                                                      std::chars_format::fixed, static_cast<int>(decimals));
+    return result.ec == std::errc() ? std::string(buffer.data(), result.ptr) : std::string();
+}
+
+// `format` (trimmedFormat's) or, when its text of `value` is wider than `room`, the one with the
+// most decimals, down to none, whose text fits: the value rounded. When even no decimals don't fit,
+// "%.0f", and ImGui clips the text. `full` gets the text at `format` whenever the field shows less
+// than it (rounded or clipped), else stays empty.
+const char* fittingFormat(double value, const char* format, float room, std::string& full) {
+    const auto found = std::ranges::find(kDecimalFormats, format);
+    if (found == kDecimalFormats.end()) {
+        return format; // "0.0"
+    }
+    auto decimals = static_cast<std::size_t>(found - kDecimalFormats.begin());
+    const auto width = [](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x; };
+    std::string text = fixedText(value, decimals);
+    if (width(text) <= room) {
+        return format;
+    }
+    full = std::move(text);
+    while (decimals > 0 && width(fixedText(value, decimals)) > room) {
+        --decimals;
+    }
+    return kDecimalFormats[decimals];
+}
 
 UiRect rectOfItem() {
     const ImVec2 min = ImGui::GetItemRectMin();
@@ -128,19 +174,156 @@ std::array<std::byte, 8> numberOf(ImGuiDataType dataType, double value) {
     return bytes;
 }
 
+// How a drag field over numbers of one type drags: its data type, speed and limits.
+struct DragSetup {
+    ImGuiDataType dataType = ImGuiDataType_Float;
+    float speed = 0.05f;
+    bool ranged = false;
+    std::array<std::byte, 8> low{};
+    std::array<std::byte, 8> high{};
+
+    [[nodiscard]] const void* min() const { return ranged ? low.data() : nullptr; }
+
+    [[nodiscard]] const void* max() const { return ranged ? high.data() : nullptr; }
+};
+
+// The drag of numbers of `element`, limited to the field's Min and Max when it has both.
+DragSetup dragSetupOf(const TypeInfo& element, const FieldInfo* field) {
+    DragSetup setup;
+    setup.dataType = dataTypeOf(element);
+    setup.ranged = field != nullptr && field->attributes.min.has_value() && field->attributes.max.has_value();
+    setup.low = numberOf(setup.dataType, setup.ranged ? *field->attributes.min : 0.0);
+    setup.high = numberOf(setup.dataType, setup.ranged ? *field->attributes.max : 0.0);
+    setup.speed = element.kind == TypeKind::Float ? 0.05f : 0.2f;
+    if (setup.ranged && element.kind == TypeKind::Float) {
+        setup.speed = static_cast<float>((*field->attributes.max - *field->attributes.min) * 0.005);
+    }
+    return setup;
+}
+
 // A drag field over `components` numbers of `element` at `value`, limited to the field's Min and Max
 // when it has both.
 bool dragNumbers(const TypeInfo& element, void* value, int components, const FieldInfo* field, bool mixed) {
-    const ImGuiDataType dataType = dataTypeOf(element);
-    const bool ranged = field != nullptr && field->attributes.min.has_value() && field->attributes.max.has_value();
-    const std::array<std::byte, 8> low = numberOf(dataType, ranged ? *field->attributes.min : 0.0);
-    const std::array<std::byte, 8> high = numberOf(dataType, ranged ? *field->attributes.max : 0.0);
-    float speed = element.kind == TypeKind::Float ? 0.05f : 0.2f;
-    if (ranged && element.kind == TypeKind::Float) {
-        speed = static_cast<float>((*field->attributes.max - *field->attributes.min) * 0.005);
+    const DragSetup setup = dragSetupOf(element, field);
+    return ImGui::DragScalarN("##value", setup.dataType, value, components, setup.speed, setup.min(), setup.max(),
+                              mixed ? kMultipleValues : nullptr);
+}
+
+// The three fields of an X, Y and Z or R, G and B value at `values` (`stride` bytes apart), `width`
+// wide in all, as one group: each starts with a tag, its letter in its colour on a tint of it, and a
+// drag field fills the rest of its third. The fields split the width as DragScalarN's do:
+// ItemInnerSpacing apart, the boundaries truncated thirds of what is left. One outline goes around
+// tag and field. A field's text has ItemInnerSpacing of padding and as few decimals as show its value
+// (trimmedFormat, up to `maxDecimals`); where that is too wide it is rounded to fewer, down to none,
+// and where even that is too wide ImGui clips it; either way the full text is the field's tooltip
+// (fittingFormat). `mixed` shows kMultipleValues.
+// The display format doesn't round what a drag writes (ImGuiSliderFlags_NoRoundToFormat): a drag
+// moves the value by `setup.speed` per pixel, so a field showing "1.0" still moves in 0.05 steps
+// and a rounded "2.45" isn't written back as 2.45. The value isn't rounded to `maxDecimals` either:
+// a drag's steps are already that coarse at whole-pixel moves, and rounding each frame would stall
+// a slow (Alt) drag, whose per-frame step can be below the last decimal.
+// Returns whether a value changed; `tags` gets the tags' rectangles, colours and letters.
+bool dragAxes(const DragSetup& setup, void* values, std::size_t stride, bool mixed, int maxDecimals, float width,
+              const std::array<ThemeColor, 3>& colors, std::string_view letters,
+              std::array<DetailsPanel::AxisTag, 3>& tags) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemInnerSpacing.x;
+    const float height = ImGui::GetFrameHeight();
+    const float tagWidth = std::trunc(ImGui::GetFontSize() * kAxisTagShare);
+    const float fields = std::max(width - gap * 2.0f, (tagWidth + 1.0f) * 3.0f);
+    const float rounding = style.FrameRounding;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    bool changed = false;
+    ImGui::BeginGroup();
+    for (std::size_t axis = 0; axis < tags.size(); ++axis) {
+        if (axis > 0) {
+            ImGui::SameLine(0.0f, gap);
+        }
+        const auto index = static_cast<float>(axis);
+        const float fieldWidth = std::trunc(fields * (index + 1.0f) / 3.0f) - std::trunc(fields * index / 3.0f);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 tagMax{at.x + tagWidth, at.y + height};
+        const std::array<float, 4> color = srgbColor(colors[axis]);
+        const ImVec4 opaque(color[0], color[1], color[2], color[3]);
+        // The field's background also under its rounded left corners, so tag and field are one box.
+        draw->AddRectFilled(at, {tagMax.x + rounding, tagMax.y}, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding,
+                            ImDrawFlags_RoundLeft);
+        // A quarter of the colour over the field's background, mixed here: the renderer blends in
+        // linear space, where a translucent fill reads much brighter.
+        const ImVec4 field = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+        const auto mix = [](float over, float under) { return under + (over - under) * kAxisTagTint; };
+        const ImVec4 tint(mix(color[0], field.x), mix(color[1], field.y), mix(color[2], field.z), 1.0f);
+        draw->AddRectFilled(at, tagMax, ImGui::GetColorU32(tint), rounding, ImDrawFlags_RoundLeft);
+        ImGui::Dummy({tagWidth, height});
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::PushID(static_cast<int>(axis));
+        ImGui::SetNextItemWidth(std::max(fieldWidth - tagWidth, 1.0f));
+        std::byte* data = static_cast<std::byte*>(values) + stride * axis;
+        const char* format = nullptr; // the data type's own
+        std::string full;
+        const float room = fieldWidth - tagWidth; // DragScalar clips its text to its frame
+        if (mixed) {
+            format = kMultipleValues;
+        } else if (setup.dataType == ImGuiDataType_Float || setup.dataType == ImGuiDataType_Double) {
+            double number = 0.0;
+            if (setup.dataType == ImGuiDataType_Float) {
+                float single = 0.0f;
+                std::memcpy(&single, data, sizeof(single));
+                number = single;
+            } else {
+                std::memcpy(&number, data, sizeof(number));
+            }
+            format = fittingFormat(number, trimmedFormat(number, maxDecimals), room, full);
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {gap, style.FramePadding.y});
+        changed = ImGui::DragScalar("##axis", setup.dataType, data, setup.speed, setup.min(), setup.max(), format,
+                                    ImGuiSliderFlags_NoRoundToFormat) ||
+                  changed;
+        ImGui::PopStyleVar(2);
+        if (!full.empty()) {
+            ImGui::SetItemTooltip("%s", full.c_str());
+        }
+        ImGui::PopID();
+        if (style.FrameBorderSize > 0.0f) {
+            draw->AddRect(at, {at.x + fieldWidth, tagMax.y}, ImGui::GetColorU32(ImGuiCol_Border), rounding,
+                          style.FrameBorderSize);
+        }
+        const std::array<char, 2> letter = {letters[axis], '\0'};
+        const ImVec2 size = ImGui::CalcTextSize(letter.data());
+        draw->AddText({std::trunc(at.x + (tagWidth - size.x) * 0.5f), std::trunc(at.y + (height - size.y) * 0.5f)},
+                      ImGui::GetColorU32(opaque), letter.data());
+        tags[axis] = {.rect = {.x = at.x, .y = at.y, .width = tagWidth, .height = height},
+                      .field = {.x = at.x, .y = at.y, .width = fieldWidth, .height = height},
+                      .color = colors[axis],
+                      .letter = letters[axis]};
     }
-    return ImGui::DragScalarN("##value", dataType, value, components, speed, ranged ? low.data() : nullptr,
-                              ranged ? high.data() : nullptr, mixed ? kMultipleValues : nullptr);
+    ImGui::EndGroup();
+    return changed;
+}
+
+// Begins a combo box `id` showing `preview`, its arrow on the field's own background so the two
+// read as one box.
+bool beginFieldCombo(const char* id, const char* preview, ImGuiComboFlags flags = ImGuiComboFlags_None) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+    const bool open = ImGui::BeginCombo(id, preview, flags);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+
+// Whether the row is a colour: a Vec3 field with Meta(Editor = "Color").
+bool isColorSwatchRow(const DetailsRow& row) {
+    return row.kind == DetailsRowKind::Property && row.type != nullptr && row.type->id == typeOf<Vec3>().id &&
+           row.field != nullptr && std::ranges::any_of(row.field->attributes.meta, [](const MetaEntry& entry) {
+               return entry.key == "Editor" && entry.value == "Color";
+           });
+}
+
+// A square button, one frame high, showing `icon`; `id` keeps it apart from the row's others.
+bool iconButton(const Icon& icon, const char* id) {
+    const float side = ImGui::GetFrameHeight();
+    return ImGui::Button((iconText(icon) + "##" + id).c_str(), ImVec2(side, side));
 }
 
 bool isVectorType(const TypeInfo& type) {
@@ -164,6 +347,22 @@ bool isScaleRow(const DetailsRow& row) {
 
 } // namespace
 
+const char* trimmedFormat(double value, int maxDecimals) {
+    ITH_ASSERT_MSG(maxDecimals >= 1 && maxDecimals <= 3, "trimmedFormat shows 1 to 3 decimals");
+    static constexpr std::array<double, 4> kScales = {1.0, 10.0, 100.0, 1000.0};
+    const auto most = static_cast<std::size_t>(maxDecimals);
+    const double shown = std::round(value * kScales[most]);
+    if (shown == 0.0) {
+        return "0.0"; // no conversion: -0.0001 isn't "-0.0"
+    }
+    for (std::size_t decimals = 1; decimals < most; ++decimals) {
+        if (std::round(value * kScales[decimals]) * kScales[most - decimals] == shown) {
+            return kDecimalFormats[decimals];
+        }
+    }
+    return kDecimalFormats[most];
+}
+
 DetailsPanel::DetailsPanel(EditorSession& session, const ThemeTokens& theme)
     : m_session(&session), m_theme(theme), m_model(session) {}
 
@@ -182,11 +381,20 @@ std::optional<UiRect> DetailsPanel::scaleLockRect(std::string_view key) const {
     return found != m_scaleLocks.end() ? std::optional<UiRect>(found->second) : std::nullopt;
 }
 
+std::optional<UiRect> DetailsPanel::colorSwatchRect(std::string_view key) const {
+    const auto found = m_swatches.find(std::string(key));
+    return found != m_swatches.end() ? std::optional<UiRect>(found->second) : std::nullopt;
+}
+
+std::optional<UiRect> DetailsPanel::removeButtonRect(std::string_view key) const {
+    const auto found = m_removeButtons.find(std::string(key));
+    return found != m_removeButtons.end() ? std::optional<UiRect>(found->second) : std::nullopt;
+}
+
 void DetailsPanel::drawScaleLock(const std::string& key, bool readOnly) {
     // The look of this frame: a click below changes the state for the next one.
     const bool locked = m_scaleLocked;
-    const std::string label = iconText(locked ? icons::kLock : icons::kUnlock) + "##scale_lock";
-    const float width = ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float width = ImGui::GetFrameHeight();
     ImGui::SameLine();
     const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - width;
     if (right > ImGui::GetCursorPosX()) {
@@ -196,7 +404,7 @@ void DetailsPanel::drawScaleLock(const std::string& key, bool readOnly) {
     if (locked) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
     }
-    if (ImGui::SmallButton(label.c_str())) {
+    if (iconButton(locked ? icons::kLock : icons::kUnlock, "scale_lock")) {
         m_scaleLocked = !m_scaleLocked;
     }
     if (locked) {
@@ -233,35 +441,6 @@ void DetailsPanel::lockScale(const std::string& key, const Vec3& before, Vec3& e
     }
 }
 
-// ImGui's own markers (ImGuiSliderFlags_ColorMarkers) are not used: their colours are hard-coded
-// pure red, green and blue, and the setter of a per-item colour is internal.
-// The fields of DragScalarN and DragFloat3 split their group's width as PushMultiItemsWidths does:
-// ItemInnerSpacing apart, the field boundaries truncated thirds of what is left.
-void DetailsPanel::drawAxisTags(const std::string& key) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const ImVec2 min = ImGui::GetItemRectMin();
-    const ImVec2 max = ImGui::GetItemRectMax();
-    const float gap = style.ItemInnerSpacing.x;
-    const float fields = max.x - min.x - gap * 2.0f;
-    const std::array<ThemeColor, 3> colors = {m_theme.gizmoAxisX, m_theme.gizmoAxisY, m_theme.gizmoAxisZ};
-    std::array<AxisTag, 3> tags;
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    for (std::size_t axis = 0; axis < tags.size(); ++axis) {
-        const auto index = static_cast<float>(axis);
-        const float left = min.x + std::trunc(fields * index / 3.0f) + gap * index;
-        const float right = min.x + std::trunc(fields * (index + 1.0f) / 3.0f) + gap * index;
-        tags[axis] = {.rect = {.x = left, .y = min.y, .width = style.ColorMarkerSize, .height = max.y - min.y},
-                      .color = colors[axis]};
-        const std::array<float, 4> color = srgbColor(colors[axis]);
-        // The field's own rounded shape, clipped to the bar's width.
-        draw->PushClipRect({left, min.y}, {left + style.ColorMarkerSize, max.y}, true);
-        draw->AddRectFilled({left, min.y}, {right, max.y},
-                            ImGui::GetColorU32(ImVec4(color[0], color[1], color[2], color[3])), style.FrameRounding);
-        draw->PopClipRect();
-    }
-    m_axisTags[key] = tags;
-}
-
 void DetailsPanel::draw() {
     // Play or Stop ended the world a drag was editing (its edit is dropped, not committed): the drag
     // ImGui still holds changes nothing until its release, so it can't write into the next world.
@@ -275,6 +454,8 @@ void DetailsPanel::draw() {
     m_values.clear();
     m_axisTags.clear();
     m_scaleLocks.clear();
+    m_removeButtons.clear();
+    m_swatches.clear();
     if (m_session->play() != nullptr) {
         ImGui::TextDisabled("%.*s", static_cast<int>(kDetailsPlayNote.size()), kDetailsPlayNote.data());
     }
@@ -289,8 +470,8 @@ void DetailsPanel::draw() {
     if (!ImGui::BeginTable("##properties", 2, kTable)) {
         return;
     }
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.4f);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, kNameColumnShare);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, kValueColumnShare);
     // Rows are drawn by index; a command may rebuild them, which this frame tolerates (ids are keys).
     for (std::size_t row = 0; row < m_model.rows().size(); ++row) {
         drawRow(row);
@@ -345,7 +526,7 @@ void DetailsPanel::drawHeader() {
 }
 
 void DetailsPanel::drawAddComponent() {
-    const std::string label = iconText(icons::kPlus) + "  Add Component";
+    const std::string label = iconLabel(icons::kPlus, "Add Component");
     const bool primary = m_session->play() == nullptr;
     if (primary) {
         pushPrimaryButtonStyle(m_theme);
@@ -399,13 +580,17 @@ void DetailsPanel::drawRow(std::size_t index) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::PushID(row.key.c_str());
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + static_cast<float>(row.depth) * ImGui::GetStyle().IndentSpacing);
+    // Three quarters of the usual indent per level: the name column is narrow.
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + static_cast<float>(row.depth) *
+                                                      std::trunc(ImGui::GetStyle().IndentSpacing * kNestedIndentShare));
     std::optional<bool> toggled;
     if (row.kind == DetailsRowKind::Component || row.kind == DetailsRowKind::Category || row.expandable) {
         // NOLINTBEGIN(bugprone-signed-bitwise): ImGui's flags are int enums
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (row.kind == DetailsRowKind::Component) {
-            flags |= ImGuiTreeNodeFlags_Framed;
+            // The header spans the row, its label too, and its buttons sit over its right end.
+            flags |= ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAllColumns |
+                     ImGuiTreeNodeFlags_LabelSpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap;
         }
         if (!row.expandable) {
             flags |= ImGuiTreeNodeFlags_Leaf;
@@ -430,16 +615,22 @@ void DetailsPanel::drawRow(std::size_t index) {
     }
     if (isScaleRow(row)) {
         drawScaleLock(row.key, row.readOnly);
+    } else if (isColorSwatchRow(row) && !row.mixed) {
+        if (const void* value = m_model.value(index); value != nullptr) {
+            drawColorSwatch(row.key, value);
+        }
     }
 
     ImGui::TableSetColumnIndex(1);
     if (row.kind == DetailsRowKind::Component) {
-        const std::string remove = iconText(icons::kTrash) + "##remove";
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right));
         ImGui::BeginDisabled(m_session->play() != nullptr);
-        if (ImGui::SmallButton(remove.c_str())) {
+        if (iconButton(icons::kTrash, "remove")) {
             report(m_model.removeComponent(*row.type));
         }
         ImGui::EndDisabled();
+        m_removeButtons[row.key] = rectOfItem();
         ImGui::SetItemTooltip("Remove Component");
     } else if (row.kind == DetailsRowKind::Property) {
         drawValue(index);
@@ -488,35 +679,32 @@ void DetailsPanel::applyEdit(std::size_t index, const std::string& key, EditEven
 void DetailsPanel::drawValue(std::size_t index) {
     const DetailsRow row = m_model.rows()[index];
     const void* current = m_model.value(index);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    // The row's buttons sit together at the right end of the cell: a list's Add and Clear, an
+    // element's Remove, then Reset to Default.
+    const bool list = row.type->kind == TypeKind::DynamicArray;
+    const bool erase = isElementOfVector(row);
+    const bool reset = !row.isDefault && !row.readOnly;
+    const int buttons = (list ? 2 : 0) + (erase ? 1 : 0) + (reset ? 1 : 0);
+    const float trailing = buttons == 0 ? 0.0f
+                                        : static_cast<float>(buttons) * ImGui::GetFrameHeight() +
+                                              static_cast<float>(buttons - 1) * style.ItemSpacing.x;
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     ImGui::BeginDisabled(row.readOnly);
-    const float reset =
-        row.isDefault || row.readOnly ? 0.0f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
-    const float remove = isElementOfVector(row) ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+    bool drew = true;
     if (row.inlineValue && current != nullptr) {
         OwnedValue edited = OwnedValue::copyOf(*row.type, current);
-        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - reset - remove, 1.0f));
+        const float gap = buttons > 0 ? style.ItemSpacing.x : 0.0f;
+        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - trailing - gap, 1.0f));
         const EditEvents events = drawEditor(row, *row.type, edited.get(), row.mixed);
         m_values[row.key] = rectOfItem();
         applyEdit(index, row.key, events, edited.get());
-    } else if (row.type->kind == TypeKind::DynamicArray) {
-        if (row.mixed) {
-            ImGui::TextDisabled("%s", kMultipleValues);
-        } else if (current != nullptr) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%zu elements", row.type->container->size(current));
-        }
-        ImGui::SameLine();
-        const std::string add = iconText(icons::kPlus) + "##add";
-        if (ImGui::SmallButton(add.c_str())) {
-            report(m_model.addElement(index));
-        }
-        ImGui::SetItemTooltip("Add Element");
-        ImGui::SameLine();
-        const std::string clear = iconText(icons::kTrash) + "##clear";
-        if (ImGui::SmallButton(clear.c_str())) {
-            report(m_model.clearElements(index));
-        }
-        ImGui::SetItemTooltip("Remove All Elements");
+    } else if (list && row.mixed) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", kMultipleValues);
+    } else if (list && current != nullptr) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%zu elements", row.type->container->size(current));
     } else if (row.type->kind == TypeKind::Optional && current != nullptr) {
         bool present = row.type->container->size(current) == 1;
         if (ImGui::Checkbox("##present", &present)) {
@@ -526,19 +714,44 @@ void DetailsPanel::drawValue(std::size_t index) {
     } else if (row.type->kind == TypeKind::FixedArray && current != nullptr) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%zu elements", row.type->container->size(current));
+    } else {
+        drew = false;
     }
-    if (isElementOfVector(row)) {
-        ImGui::SameLine();
-        const std::string erase = iconText(icons::kClose) + "##erase";
-        if (ImGui::SmallButton(erase.c_str())) {
+    if (buttons > 0) {
+        if (drew) {
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - trailing));
+    }
+    bool first = true;
+    const auto next = [&first] {
+        if (!first) {
+            ImGui::SameLine();
+        }
+        first = false;
+    };
+    if (list) {
+        next();
+        if (iconButton(icons::kPlus, "add")) {
+            report(m_model.addElement(index));
+        }
+        ImGui::SetItemTooltip("Add Element");
+        next();
+        if (iconButton(icons::kTrash, "clear")) {
+            report(m_model.clearElements(index));
+        }
+        ImGui::SetItemTooltip("Remove All Elements");
+    }
+    if (erase) {
+        next();
+        if (iconButton(icons::kClose, "erase")) {
             report(m_model.removeElement(index));
         }
         ImGui::SetItemTooltip("Remove Element");
     }
-    if (reset > 0.0f) {
-        ImGui::SameLine();
-        const std::string label = iconText(icons::kReset) + "##reset";
-        if (ImGui::SmallButton(label.c_str())) {
+    if (reset) {
+        next();
+        if (iconButton(icons::kReset, "reset")) {
             report(m_model.resetToDefault(index));
         }
         ImGui::SetItemTooltip("Reset to Default");
@@ -575,7 +788,7 @@ DetailsPanel::EditEvents drawEnum(const TypeInfo& type, void* value, bool mixed)
         preview = kMultipleValues;
     }
     DetailsPanel::EditEvents events;
-    if (ImGui::BeginCombo("##value", preview.c_str())) {
+    if (beginFieldCombo("##value", preview.c_str())) {
         for (const EnumeratorInfo& enumerator : type.enumerators) {
             const std::string name = displayNameOf(enumerator.name);
             const bool selected = !mixed && enumerator.value == current;
@@ -603,10 +816,51 @@ DetailsPanel::EditEvents drawBool(bool& value, bool mixed) {
 
 } // namespace
 
+std::array<ThemeColor, 3> DetailsPanel::axisColors() const {
+    return {m_theme.gizmoAxisX, m_theme.gizmoAxisY, m_theme.gizmoAxisZ};
+}
+
+bool DetailsPanel::drawAxes(const DetailsRow& row, const TypeInfo& element, void* value, bool mixed) {
+    std::array<AxisTag, 3> tags;
+    const bool changed = dragAxes(dragSetupOf(element, row.field), value, element.size, mixed, 3,
+                                  ImGui::CalcItemWidth(), axisColors(), isColorSwatchRow(row) ? "RGB" : "XYZ", tags);
+    m_axisTags[row.key] = tags;
+    return changed;
+}
+
+void DetailsPanel::drawColorSwatch(const std::string& key, const void* value) {
+    // The stored linear colour as the screen shows it, at the right end of the name cell as the
+    // scale lock is, so the R, G and B fields keep the value cell's width; it opens nothing.
+    const float side = ImGui::GetFrameHeight();
+    ImGui::SameLine();
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - side;
+    if (right > ImGui::GetCursorPosX()) {
+        ImGui::SetCursorPosX(right);
+    }
+    Vec3 rgb{0.0f};
+    std::memcpy(&rgb, value, sizeof(rgb));
+    const std::array<float, 4> swatch = srgbFromLinear({rgb.x, rgb.y, rgb.z});
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(at, {at.x + side, at.y + side},
+                        ImGui::GetColorU32(ImVec4(swatch[0], swatch[1], swatch[2], swatch[3])), style.FrameRounding);
+    if (style.FrameBorderSize > 0.0f) {
+        draw->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGuiCol_Border), style.FrameRounding,
+                      style.FrameBorderSize);
+    }
+    ImGui::Dummy({side, side});
+    m_swatches[key] = rectOfItem();
+}
+
 DetailsPanel::EditEvents DetailsPanel::drawRotation(const DetailsRow& row, Quat& value, bool mixed) {
     // Kept as degrees while it is dragged, so it doesn't drift or flip.
     Vec3 euler = m_eulerKey == row.key ? m_euler : eulerDegrees(value);
-    const bool changed = ImGui::DragFloat3("##value", &euler.x, 0.5f, 0.0f, 0.0f, mixed ? kMultipleValues : "%.2f");
+    const DragSetup setup{.dataType = ImGuiDataType_Float, .speed = 0.5f};
+    std::array<AxisTag, 3> tags;
+    const bool changed =
+        dragAxes(setup, &euler.x, sizeof(float), mixed, 2, ImGui::CalcItemWidth(), axisColors(), "XYZ", tags);
+    m_axisTags[row.key] = tags;
     if (ImGui::IsItemActive()) {
         m_eulerKey = row.key;
         m_euler = euler;
@@ -615,7 +869,6 @@ DetailsPanel::EditEvents DetailsPanel::drawRotation(const DetailsRow& row, Quat&
         value = quatFromEulerDegrees(euler);
     }
     const EditEvents events = dragEvents(changed);
-    drawAxisTags(row.key);
     if (events.deactivated) {
         m_eulerKey.clear();
     }
@@ -632,13 +885,16 @@ DetailsPanel::EditEvents DetailsPanel::drawEditor(const DetailsRow& row, const T
         // The lock applies to the scale row's own editor, not to an optional's inner one.
         const bool locked = m_scaleLocked && isScaleRow(row) && type.id == row.type->id;
         const Vec3 before = locked ? *static_cast<const Vec3*>(value) : Vec3{};
-        const EditEvents events = dragEvents(
-            dragNumbers(type.fields.front().type(), value, static_cast<int>(type.fields.size()), row.field, mixed));
+        const TypeInfo& element = type.fields.front().type();
+        bool changed = false;
+        if (type.id == typeOf<Vec3>().id || type.id == typeOf<DVec3>().id) {
+            changed = drawAxes(row, element, value, mixed);
+        } else {
+            changed = dragNumbers(element, value, static_cast<int>(type.fields.size()), row.field, mixed);
+        }
+        const EditEvents events = dragEvents(changed);
         if (locked) {
             lockScale(row.key, before, *static_cast<Vec3*>(value), events);
-        }
-        if (type.id == typeOf<Vec3>().id || type.id == typeOf<DVec3>().id) {
-            drawAxisTags(row.key);
         }
         return events;
     }
@@ -715,7 +971,7 @@ DetailsPanel::EditEvents DetailsPanel::drawEntity(const DetailsRow& /*row*/, Ent
     const std::string preview = mixed ? std::string(kMultipleValues) : m_model.entityLabel(value);
     EditEvents events;
     // NOLINTNEXTLINE(bugprone-signed-bitwise): ImGui's flags are int enums
-    if (!ImGui::BeginCombo("##value", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (!beginFieldCombo("##value", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
         return events;
     }
     std::array<char, 128> search{};

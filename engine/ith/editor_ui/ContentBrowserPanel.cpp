@@ -340,7 +340,7 @@ void drawTooltip(const ContentItem& item, bool searching) {
         ImGui::TextDisabled("in %s", item.folder.empty() ? "Content" : item.folder.c_str());
     }
     for (const ContentBadge& badge : item.problems) {
-        const std::string text = iconText(icons::kWarning) + " " + badge.message;
+        const std::string text = iconLabel(icons::kWarning, badge.message);
         ImGui::TextUnformatted(text.c_str());
     }
     ImGui::EndTooltip();
@@ -352,8 +352,7 @@ void drawDeleteItems(const std::vector<Value>& items) {
     for (std::size_t i = 0; i < std::min(items.size(), kDeleteListed); ++i) {
         const Value& item = items[i];
         const bool folder = textOf(item, "kind") == "folder";
-        const std::string label =
-            iconText(folder ? icons::kFolder : icons::kFile) + " " + std::string(textOf(item, "label"));
+        const std::string label = iconLabel(folder ? icons::kFolder : icons::kFile, textOf(item, "label"));
         ImGui::TextUnformatted(label.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("%s", std::string(textOf(item, "path")).c_str());
@@ -788,20 +787,20 @@ void ContentBrowserPanel::drawBrowser() {
 }
 
 void ContentBrowserPanel::drawToolbar() {
-    const std::string import = iconText(icons::kImport) + " Import";
+    const std::string import = iconLabel(icons::kImport, "Import");
     if (ImGui::Button(import.c_str())) {
         m_actions.emplace_back([this] { showImportDialog(); });
     }
     recordControl("Import");
     ImGui::SetItemTooltip("Copy files into this folder and import them");
     ImGui::SameLine();
-    const std::string add = iconText(icons::kPlus) + " Add";
+    const std::string add = iconLabel(icons::kPlus, "Add");
     if (ImGui::Button(add.c_str())) {
         ImGui::OpenPopup(kAddPopup);
     }
     recordControl("Add");
     if (ImGui::BeginPopup(kAddPopup)) {
-        const std::string newFolder = iconText(icons::kFolderPlus) + " New Folder";
+        const std::string newFolder = iconLabel(icons::kFolderPlus, "New Folder");
         if (ImGui::MenuItem(newFolder.c_str())) {
             m_actions.emplace_back([this] { runCommand("ith.content.new_folder", Value::object()); });
         }
@@ -818,7 +817,7 @@ void ContentBrowserPanel::drawToolbar() {
         m_focusSearch = false;
     }
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
-    const std::string hint = iconText(icons::kSearch) + "  Search";
+    const std::string hint = iconLabel(icons::kSearch, "Search");
     if (ImGui::InputTextWithHint("##content_search", hint.c_str(), search.data(), search.size())) {
         runCommand("ith.content.set_filter", stringArgs("search", search.data()));
     }
@@ -826,7 +825,7 @@ void ContentBrowserPanel::drawToolbar() {
 
     ImGui::SameLine();
     const ContentFilter filter = m_model->filter();
-    const std::string filterLabel = iconText(icons::kFilter) + (filter.empty() ? " Filter" : " Filter *");
+    const std::string filterLabel = iconLabel(icons::kFilter, filter.empty() ? "Filter" : "Filter *");
     const bool filterPressed = ImGui::Button(filterLabel.c_str());
     m_filterRect = rectOfItem();
     if (filterPressed) {
@@ -844,7 +843,7 @@ void ContentBrowserPanel::drawToolbar() {
     ImGui::SetItemTooltip(list ? "Show the items as a grid" : "Show the items as a list");
 
     ImGui::SameLine();
-    const std::string sortLabel = iconText(icons::kSort) + " Sort";
+    const std::string sortLabel = iconLabel(icons::kSort, "Sort");
     if (ImGui::Button(sortLabel.c_str())) {
         ImGui::OpenPopup("##content_sort");
     }
@@ -866,7 +865,7 @@ void ContentBrowserPanel::drawToolbar() {
 
     // Rescan last (spec 3.1); it rebuilds every item, so it runs after the draw like the rows' actions.
     ImGui::SameLine();
-    const std::string rescan = iconText(icons::kRefresh) + " Rescan";
+    const std::string rescan = iconLabel(icons::kRefresh, "Rescan");
     if (ImGui::Button(rescan.c_str())) {
         m_actions.emplace_back([this] { runCommand("ith.content.rescan", Value::object()); });
     }
@@ -959,7 +958,7 @@ void ContentBrowserPanel::drawTreeRow(const ContentFolderRow& row) {
     if (row.hasChildren) {
         ImGui::SetNextItemOpen(row.expanded);
     }
-    const std::string label = iconText(icons::kFolder) + (rename ? std::string() : " " + row.name);
+    const std::string label = rename ? iconText(icons::kFolder) : iconLabel(icons::kFolder, row.name);
     pushSelectableStyle(row.path == m_model->currentFolder());
     const bool open = ImGui::TreeNodeEx("##folder", flags, "%s", label.c_str());
     popSelectableStyle();
@@ -1065,7 +1064,7 @@ void ContentBrowserPanel::drawRenameField(float width) {
     if (!shown.empty()) {
         ImGui::SetNextWindowPos(below);
         if (ImGui::BeginTooltip()) {
-            const std::string text = iconText(icons::kWarning) + " " + shown;
+            const std::string text = iconLabel(icons::kWarning, shown);
             ImGui::TextUnformatted(text.c_str());
             ImGui::EndTooltip();
         }
@@ -1143,7 +1142,7 @@ void ContentBrowserPanel::dragAndDrop(const ContentKey& key, const ContentItem* 
         }
         ImGui::SetDragDropPayload(kItemsPayload, nullptr, 0);
         if (!m_dragRefusal.empty()) {
-            const std::string text = iconText(icons::kWarning) + " " + m_dragRefusal;
+            const std::string text = iconLabel(icons::kWarning, m_dragRefusal);
             ImGui::TextUnformatted(text.c_str());
         } else if (m_dragged.size() == 1) {
             const ContentItem* dragged = m_model->find(m_dragged.front());
@@ -1202,6 +1201,49 @@ void ContentBrowserPanel::dropTarget(const std::string& folder) {
     ImGui::EndDragDropTarget();
 }
 
+namespace {
+
+// The empty state's icon size, as a multiple of the font size.
+constexpr float kEmptyIconScale = 2.5f;
+
+// The items area with nothing to show, centred in it: a large folder icon (a search icon while
+// searching) over "This folder is empty." and "Drop files here or use Import.", or "No items match".
+void drawEmptyState(bool searching) {
+    const std::array<std::string_view, 2> lines =
+        searching ? std::array<std::string_view, 2>{"No items match", ""}
+                  : std::array<std::string_view, 2>{"This folder is empty.", "Drop files here or use Import."};
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float iconSize = ImGui::GetFontSize() * kEmptyIconScale;
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float height = iconSize + style.ItemSpacing.y + line * 2.0f;
+    const ImVec2 start = ImGui::GetCursorPos();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float top = start.y + std::max((avail.y - height) * 0.5f, 0.0f);
+    const auto centred = [&](float width, float y) {
+        ImGui::SetCursorPos({start.x + std::max((avail.x - width) * 0.5f, 0.0f), y});
+    };
+    const std::string icon = iconText(searching ? icons::kSearch : icons::kFolder);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    // The icon at its larger size, drawn rather than laid out as text.
+    const float iconWidth = ImGui::CalcTextSize(icon.c_str()).x * kEmptyIconScale;
+    centred(iconWidth, top);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), iconSize, at, ImGui::GetColorU32(ImGuiCol_Text),
+                                        icon.c_str());
+    ImGui::Dummy({iconWidth, iconSize});
+    float y = top + iconSize + style.ItemSpacing.y;
+    for (const std::string_view text : lines) {
+        if (!text.empty()) {
+            centred(ImGui::CalcTextSize(text.data(), text.data() + text.size()).x, y);
+            ImGui::TextUnformatted(text.data(), text.data() + text.size());
+        }
+        y += line;
+    }
+    ImGui::PopStyleColor();
+}
+
+} // namespace
+
 void ContentBrowserPanel::drawItems() {
     if (m_focusView) {
         ImGui::SetNextWindowFocus();
@@ -1213,8 +1255,7 @@ void ContentBrowserPanel::drawItems() {
     }
     if (m_model->shown().empty()) {
         m_columns = 1;
-        ImGui::TextDisabled("%s", m_model->searching() ? "No items match"
-                                                       : "This folder is empty. Drop files here or use Import.");
+        drawEmptyState(m_model->searching());
     } else if (m_model->view().mode == ContentViewMode::Grid) {
         drawGrid();
     } else {
@@ -1429,7 +1470,7 @@ void ContentBrowserPanel::drawListRow(const ContentItem& item, bool searching) {
         ImGui::SameLine();
         drawRenameField(ImGui::GetContentRegionAvail().x);
     } else {
-        const std::string label = iconText(iconOf(item)) + " " + item.label +
+        const std::string label = iconLabel(iconOf(item), item.label) +
                                   (item.hasProblems() ? "  " + iconText(icons::kWarning) : std::string());
         if (item.kind == ContentItemKind::Problem) {
             ImGui::TextDisabled("%s", label.c_str());
@@ -1497,18 +1538,18 @@ void ContentBrowserPanel::keyboardInput() {
 }
 
 void ContentBrowserPanel::drawStatus() {
+    // Frame-high, as the separators between its parts are.
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("%zu items", m_model->shown().size());
     if (const std::size_t selected = m_model->selection().size(); selected > 0) {
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        detail::toolbarSeparator();
         ImGui::Text("%zu selected", selected);
     }
     if (const std::size_t problems = m_model->shownProblems(); problems > 0) {
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        const std::string label = iconText(icons::kWarning) + " " + std::to_string(problems) + " problems";
+        detail::toolbarSeparator();
+        const std::string label = iconLabel(icons::kWarning, std::to_string(problems) + " problems");
         if (ImGui::SmallButton(label.c_str())) {
             Value list = Value::array();
             list.elements().push_back(Value::string("problems"));
@@ -1520,8 +1561,7 @@ void ContentBrowserPanel::drawStatus() {
     }
     if (!m_notice.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        detail::toolbarSeparator();
         ImGui::TextUnformatted(m_notice.c_str());
     }
 }

@@ -88,7 +88,7 @@ struct PanelFixture {
         }
         ImGui::End();
         ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(880.0f, 700.0f));
+        ImGui::SetNextWindowSize(ImVec2(detailsWidth, 700.0f));
         if (ImGui::Begin("Details###test.details", nullptr, kFixed)) {
             session.panels().find("ith.details")->draw("ith.details");
         }
@@ -180,6 +180,9 @@ struct PanelFixture {
 
     [[nodiscard]] std::size_t entries() const { return session.document().history().cursor(); }
 
+    // The Details window's width.
+    float detailsWidth = 880.0f;
+
     EditorSession session;
     Keymap keymap;
     KeymapConsumer shortcuts;
@@ -226,6 +229,9 @@ TEST_SUITE("editor_ui.panels") {
             for (std::size_t axis = 0; axis < tags->size(); ++axis) {
                 const DetailsPanel::AxisTag& tag = (*tags)[axis];
                 CHECK(tag.color == colors[axis]);
+                CHECK(tag.letter == "XYZ"[axis]);
+                CHECK(tag.field.x == tag.rect.x);
+                CHECK(tag.field.width > tag.rect.width);
                 CHECK(tag.rect.width > 0.0f);
                 CHECK(tag.rect.y == value.y);
                 CHECK(tag.rect.height == value.height);
@@ -246,6 +252,199 @@ TEST_SUITE("editor_ui.panels") {
         fixture.key(Key::Enter);
         fixture.frames(2);
         CHECK(fixture.transformOf(1).scale == Vec3{1.0f, 3.0f, 1.0f});
+    }
+
+    TEST_CASE("a number field shows as few decimals as show its value, and -0 as 0.0") {
+        CHECK(std::string(trimmedFormat(0.75, 3)) == "%.2f");
+        CHECK(std::string(trimmedFormat(0.75f, 3)) == "%.2f");
+        CHECK(std::string(trimmedFormat(2.449f, 3)) == "%.3f");
+        CHECK(std::string(trimmedFormat(1.0, 3)) == "%.1f");
+        CHECK(std::string(trimmedFormat(0.1f, 3)) == "%.1f");
+        CHECK(std::string(trimmedFormat(-12.5, 3)) == "%.1f");
+        CHECK(std::string(trimmedFormat(0.0, 3)) == "0.0");
+        CHECK(std::string(trimmedFormat(-0.0, 3)) == "0.0");
+        CHECK(std::string(trimmedFormat(-0.0004, 3)) == "0.0");
+        CHECK(std::string(trimmedFormat(0.0005, 3)) == "%.3f");
+        // Rotation shows two decimals at most: 12.345 rounds as "%.2f" would.
+        CHECK(std::string(trimmedFormat(12.345, 2)) == "%.2f");
+        CHECK(std::string(trimmedFormat(90.0, 2)) == "%.1f");
+        CHECK(std::string(trimmedFormat(-0.001, 2)) == "0.0");
+    }
+
+    TEST_CASE("at the default dock width the Details fields show their values whole, rounded where narrow") {
+        PanelFixture fixture;
+        fixture.create(1, "Cube");
+        fixture.select({1});
+        fixture.frames(2);
+        const auto set = [&fixture](std::string_view axis, std::string_view value) {
+            auto args = serialization::parseJson(R"({"ids": [")" + idOf(1).toString() + R"("], "path": ")" +
+                                                 std::string(kTranslation) + "." + std::string(axis) +
+                                                 R"(", "value": )" + std::string(value) + "}");
+            REQUIRE(args.hasValue());
+            REQUIRE(fixture.session.execute("ith.entity.set_property", *args).hasValue());
+        };
+        set("x", "0.75");
+        set("y", "2.449");
+        set("z", "-0.0");
+        fixture.frames(3);
+        // Wide: three decimals where the value has them.
+        const std::string wide = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(wide.find("0.75") != std::string::npos);
+        CHECK(wide.find("2.449") != std::string::npos);
+        CHECK(wide.find("0.750") == std::string::npos);
+
+        // The right column of the default layout in a 1280 pixel wide window: 2.449 is too wide for
+        // its field, so it shows rounded to 2.45 (the full value is its tooltip), never cut to 2.44.
+        fixture.detailsWidth = 280.0f;
+        fixture.frames(3);
+        const std::string text = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        const auto tags = fixture.details.axisTags(kTranslation);
+        REQUIRE(tags.has_value());
+        const std::array<std::string_view, 3> shown = {"0.75", "2.45", "0.0"};
+        for (std::size_t axis = 0; axis < shown.size(); ++axis) {
+            CAPTURE(std::string(shown[axis]));
+            CHECK(text.find(shown[axis]) != std::string::npos);
+            // The text fits between the tag and the field's right end, where ImGui clips it.
+            const DetailsPanel::AxisTag& tag = (*tags)[axis];
+            const float room = tag.field.width - tag.rect.width;
+            CHECK(ImGui::CalcTextSize(shown[axis].data(), shown[axis].data() + shown[axis].size()).x <= room);
+        }
+        CHECK(text.find("-0.0") == std::string::npos);
+        CHECK(text.find("2.449") == std::string::npos);
+        // Showing 2.45 writes nothing: a click into the field and Enter keep 2.449.
+        const std::size_t before = fixture.entries();
+        const UiRect y = (*tags)[1].field;
+        fixture.click(y.x + y.width - 4.0f, y.centerY());
+        fixture.frames(2);
+        fixture.key(Key::Enter);
+        fixture.frames(2);
+        CHECK(fixture.transformOf(1).translation.y == 2.449f);
+        CHECK(fixture.entries() == before);
+
+        // Too wide even at one decimal: no decimals. 123.4 shows 123, a rotation of -90 degrees -90.
+        set("x", "123.4");
+        const auto rotation = serialization::parseJson(
+            R"({"ids": [")" + idOf(1).toString() +
+            R"("], "path": "ith::LocalTransform.value.rotation", "value": {"x": -0.70710678, "y": 0, "z": 0, "w": 0.70710678}})");
+        REQUIRE(rotation.hasValue());
+        REQUIRE(fixture.session.execute("ith.entity.set_property", *rotation).hasValue());
+        fixture.frames(3);
+        const std::string whole = drawnText(fixture.ui, [&fixture] { fixture.draw(); });
+        CHECK(whole.find("123") != std::string::npos);
+        CHECK(whole.find("123.4") == std::string::npos);
+        CHECK(whole.find("-90") != std::string::npos);
+        CHECK(whole.find("-90.0") == std::string::npos);
+        const auto fits = [&fixture](std::string_view key, std::size_t axis, std::string_view label) {
+            const auto drawn = fixture.details.axisTags(key);
+            REQUIRE(drawn.has_value());
+            const DetailsPanel::AxisTag& tag = (*drawn)[axis];
+            return ImGui::CalcTextSize(label.data(), label.data() + label.size()).x <= tag.field.width - tag.rect.width;
+        };
+        CHECK(fits(kTranslation, 0, "123"));
+        CHECK_FALSE(fits(kTranslation, 0, "123.4"));
+        CHECK(fits("ith::LocalTransform.value.rotation", 0, "-90"));
+        CHECK_FALSE(fits("ith::LocalTransform.value.rotation", 0, "-90.0"));
+    }
+
+    TEST_CASE("a drag moves an axis field in the field's own steps, not the shown decimals") {
+        constexpr std::string_view kScale = "ith::LocalTransform.value.scale";
+        PanelFixture fixture;
+        fixture.create(1, "Cube");
+        fixture.select({1});
+        fixture.frames(3);
+        // The X field shows "1.0"; rounding to that format would move it in 0.1 steps. Its own step is
+        // 0.05 per pixel, so a few one-pixel moves reach a value between tenths.
+        const auto tags = fixture.details.axisTags(kScale);
+        REQUIRE(tags.has_value());
+        const UiRect x = (*tags)[0].field;
+        const float startX = x.x + x.width - 6.0f;
+        fixture.press(startX, x.centerY());
+        bool betweenTenths = false;
+        for (int pixel = 1; pixel <= 12; ++pixel) {
+            fixture.move(startX + static_cast<float>(pixel), x.centerY());
+            const float value = fixture.transformOf(1).scale.x;
+            betweenTenths = betweenTenths || std::abs(value * 10.0f - std::round(value * 10.0f)) > 0.25f;
+        }
+        fixture.release(startX + 12.0f, x.centerY());
+        fixture.frames(2);
+        CHECK(betweenTenths);
+        CHECK(fixture.transformOf(1).scale.x > 1.0f);
+    }
+
+    TEST_CASE("a component's Remove button, over its header row, removes it and doesn't toggle the header") {
+        constexpr std::string_view kShape = "ith::ShapeRenderer";
+        PanelFixture fixture;
+        REQUIRE(fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.session.viewports()))
+                    .hasValue());
+        fixture.frames(3);
+        const std::optional<UiRect> remove = fixture.details.removeButtonRect(kShape);
+        REQUIRE(remove.has_value());
+        // At the right end of the header, which spans the row.
+        CHECK(remove->x > fixture.value("ith::ShapeRenderer.shape").x);
+        const std::size_t before = fixture.entries();
+        fixture.click(remove->centerX(), remove->centerY());
+        fixture.frames(2);
+        const World& world = fixture.session.document().world();
+        const Entity cube = world.findByStableId(fixture.session.document().selection().entities().front());
+        CHECK_FALSE(world.has<ShapeRenderer>(cube));
+        CHECK(fixture.entries() == before + 1);
+        CHECK_FALSE(fixture.details.removeButtonRect(kShape).has_value());
+        // The other component's header is still open: its rows are drawn.
+        CHECK(fixture.details.valueRect(kTranslation).has_value());
+    }
+
+    TEST_CASE("a colour row shows a swatch by its name, and R, G and B fields tagged in the axis colours") {
+        constexpr std::string_view kColor = "ith::ShapeRenderer.color";
+        const ThemeTokens theme = defaultDarkTheme();
+        PanelFixture fixture;
+        REQUIRE(fixture.session.execute("ith.entity.create", addShapeArgs(Shape::Cube, fixture.session.viewports()))
+                    .hasValue());
+        fixture.frames(3);
+        const auto tags = fixture.details.axisTags(kColor);
+        REQUIRE(tags.has_value());
+        const UiRect value = fixture.value(kColor);
+        const std::array<ThemeColor, 3> colors = {theme.gizmoAxisX, theme.gizmoAxisY, theme.gizmoAxisZ};
+#ifdef ITH_SHIPPING // Shipping compiles out Meta(Editor = "Color"): a plain Vec3 with X, Y and Z
+        constexpr std::string_view kLetters = "XYZ";
+#else
+        constexpr std::string_view kLetters = "RGB";
+#endif
+        for (std::size_t axis = 0; axis < tags->size(); ++axis) {
+            CHECK((*tags)[axis].color == colors[axis]);
+            CHECK((*tags)[axis].letter == kLetters[axis]);
+            CHECK((*tags)[axis].rect.height == value.height);
+        }
+        // The translation of the same entity is still X, Y and Z.
+        CHECK((*fixture.details.axisTags(kTranslation))[0].letter == 'X');
+        // The fields take the whole value cell: the R tag starts it.
+        CHECK((*tags)[0].rect.x == value.x);
+#ifndef ITH_SHIPPING // Shipping compiles out Meta(Editor = "Color"): the fields stay, without the swatch
+        // The swatch, a frame-high square, at the right end of the name cell, in the cube's colour.
+        const std::optional<UiRect> swatch = fixture.details.colorSwatchRect(kColor);
+        REQUIRE(swatch.has_value());
+        CHECK(swatch->width == value.height);
+        CHECK(swatch->height == value.height);
+        CHECK(swatch->x + swatch->width <= value.x);
+        CHECK(swatch->x + swatch->width > value.x - value.height);
+        CHECK(swatch->y == value.y);
+#endif
+        // A plain Vec3 without Meta(Editor = "Color") has no swatch.
+        CHECK_FALSE(fixture.details.colorSwatchRect(kTranslation).has_value());
+
+        // Just right of the G tag is the green channel's field.
+        const UiRect green = (*tags)[1].rect;
+        fixture.click(green.x + green.width + 4.0f, green.centerY());
+        fixture.frames(2);
+        REQUIRE(fixture.ui.ui->wantsTextInput());
+        fixture.step({.type = EventType::TextInput, .text = "0.25"});
+        fixture.key(Key::Enter);
+        fixture.frames(2);
+        const World& world = fixture.session.document().world();
+        const Entity cube = world.findByStableId(fixture.session.document().selection().entities().front());
+        const auto* renderer = world.get<const ShapeRenderer>(cube);
+        REQUIRE(renderer != nullptr);
+        CHECK(renderer->color.y == doctest::Approx(0.25f));
+        CHECK(renderer->color.x == doctest::Approx(0.8f));
     }
 
     TEST_CASE("the scale lock keeps the scale's proportions: a drag or a typed axis is one undo entry") {
@@ -709,6 +908,8 @@ TEST_SUITE("editor_ui.panels") {
         const Entity cylinder = world.findByStableId(cylinderId);
         CHECK(&outlinerIcon(world, cylinder) == &icons::kCylinder);
         CHECK(&outlinerIcon(world, Entity{}) == &icons::kEntity);
+        CHECK(&shapeIcon(Shape::Cube) == &icons::kBox);
+        CHECK(&shapeIcon(Shape::Plane) == &icons::kPlane);
         const std::uint64_t rebuilds = fixture.outliner.model().rebuilds();
         const auto args = serialization::parseJson(R"({"ids": [")" + cylinderId.toString() +
                                                    R"("], "path": "ith::ShapeRenderer.shape", "value": "Sphere"})");

@@ -81,26 +81,37 @@ struct ThemeTokens {
     ThemeColor playSimulate{0x65A9DC};
     ThemeColor playPaused{0xE6B85C};
 
-    // The base type size, and the monospace size, in units.
-    float fontSize = 13.0f;
-    float monoFontSize = 12.0f;
-    // Padding inside windows, frames (controls) and between items, horizontal then vertical.
-    float windowPaddingX = 8.0f;
+    // The base type size, and the monospace size, in units. Icons are drawn iconSize tall, a little
+    // larger than the text they stand next to, and centred on it.
+    float fontSize = 14.0f;
+    float monoFontSize = 13.0f;
+    float iconSize = 16.0f;
+    // Padding inside windows, frames (controls) and between items, horizontal then vertical, and the
+    // spacing between the parts of one control (a check box and its label, a vector's fields).
+    float windowPaddingX = 10.0f;
     float windowPaddingY = 8.0f;
-    float framePaddingX = 6.0f;
-    float framePaddingY = 3.0f;
+    float framePaddingX = 8.0f;
+    float framePaddingY = 5.0f;
     float itemSpacingX = 8.0f;
-    float itemSpacingY = 4.0f;
+    float itemSpacingY = 6.0f;
+    float innerSpacing = 4.0f;
     float indent = 16.0f;
     float scrollbarSize = 12.0f;
-    // Corner radii.
+    // The padding of the larger controls: the panels' tabs and the main toolbar's buttons and menus.
+    float tabPaddingX = 10.0f;
+    float tabPaddingY = 7.0f;
+    float toolbarPaddingX = 10.0f;
+    float toolbarPaddingY = 7.0f;
+    // Corner radii: slight on controls, tabs and popups, none on the docked windows.
     float windowRounding = 0.0f;
     float frameRounding = 4.0f;
     float popupRounding = 4.0f;
     float tabRounding = 4.0f;
-    // Border widths of windows and frames; 0 draws none.
+    // Border widths of windows and frames; 0 draws none. The accent line along the top of each
+    // panel's selected tab.
     float windowBorder = 1.0f;
     float frameBorder = 1.0f;
+    float tabOverline = 2.0f;
 
     friend bool operator==(const ThemeTokens&, const ThemeTokens&) = default;
 };
@@ -118,11 +129,22 @@ struct ThemeTokens {
 // colours of sRGB targets and colours shaders blend in linear space.
 [[nodiscard]] std::array<float, 4> linearColor(ThemeColor color);
 
+// The linear colour `rgb`, each channel clamped to 0..1 (a NaN becomes 0), as sRGB-encoded channels
+// and an alpha of 1, as ImGui's colours take them: for swatches of colours stored linear.
+[[nodiscard]] std::array<float, 4> srgbFromLinear(const std::array<float, 3>& rgb);
+
 // Applies `theme` to the current ImGui context's style, its sizes times `displayScale`: resets
 // the style, sets its colour table from the tokens, scales every size, and sets the font size and
 // the DPI font scale. Call it at start-up and on WindowDisplayScaleChanged.
 // Preconditions (asserted): an ImGui context exists (EditorUi owns it); `displayScale` is positive.
 void applyTheme(const ThemeTokens& theme, float displayScale);
+
+// Sets the frame padding of the controls drawn until popFramePadding() to `x` and `y` units times the
+// display scale applyTheme() last set, rounded down to whole pixels as applyTheme() rounds: the
+// larger controls' padding (ThemeTokens::tabPaddingX, toolbarPaddingX and their Y). Preconditions:
+// inside a UI frame; every push is popped.
+void pushFramePadding(float x, float y);
+void popFramePadding();
 
 // Colours the buttons drawn until popPrimaryButtonStyle() as a primary action: an accent fill and
 // outline with onAccent text in the SemiBold font. For enabled buttons only; a disabled one keeps
@@ -131,6 +153,12 @@ void applyTheme(const ThemeTokens& theme, float displayScale);
 // popped in the same window.
 void pushPrimaryButtonStyle(const ThemeTokens& theme);
 void popPrimaryButtonStyle();
+
+// Colours the buttons drawn until popActiveToolStyle() as the current tool of a set (the transform
+// tools of the main and the viewport toolbars): the selection colour's fill with an accent outline
+// and accent text and icon. Preconditions: inside a UI frame; every push is popped.
+void pushActiveToolStyle(const ThemeTokens& theme);
+void popActiveToolStyle();
 
 // For the one tree node or Selectable drawn until popSelectableStyle(): when `selected`, it keeps
 // the selection colour under the pointer instead of the hover colour. Preconditions: inside a UI
