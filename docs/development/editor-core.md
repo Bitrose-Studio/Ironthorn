@@ -1264,6 +1264,13 @@ never reach the level (`kContentOwnedChords`); rebinding them to other chords wo
 focus flag also follows a mouse press (none while a popup is open) and `ith.content.toggle_drawer`
 between frames, so keys in the same batch of events reach the right context.
 
+In P2, a user remaps keys by editing `Keymap.json` in their user configuration folder
+([configuration layers](config.md#layers)), an `ith.config` document like the engine's
+`engine/config/Keymap.json`. Only the commands it lists change, and their chords replace the
+engine's; for example `"commands": { "ith.edit.redo": ["Ctrl+Keyboard.Y", "Ctrl+Shift+Keyboard.Z"] }`
+binds Redo to Ctrl + Y and Ctrl + Shift + Z. The editor loads the keymap once at start-up, so a
+change applies at the next start. There is no key-binding UI in the editor yet.
+
 `KeymapConsumer` is the keymap consumer of an editor window's input stack (ADR-0029 rule 7). It
 invokes the bound command of a key press (`CommandRegistry::invoke`, so a prompt can ask for
 input); letter keys follow the user's layout, so Ctrl + Z is the key that prints Z. While an

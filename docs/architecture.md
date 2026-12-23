@@ -155,7 +155,9 @@ without retraining ([ADR-0008](decisions/0008-editor-familiar-to-unreal-develope
 - It uses the same generic vocabulary: Level, Actor, Component, Outliner, Details, Content
   Browser, Play In Editor, Simulate, Possess and Eject, World Settings, Project Settings and
   Editor Preferences.
-- Viewport shortcuts default to an Unreal-style preset, and every binding can be remapped.
+- Viewport shortcuts default to an Unreal-style preset, and every binding can be remapped. For
+  now remapping is done in the user's `Keymap.json` file
+  ([editor core: Keymap](development/editor-core.md#keymap)).
 - The Details panel is generated from reflection.
 - The Content Browser mirrors the folders on disk. Assets have stable ids, so moving or renaming
   one needs no redirector.
@@ -234,8 +236,8 @@ Each phase ends when its exit criteria pass in CI.
 |---|---|---|
 | P0 | Repository, build, CI, foundation module, first ADRs | done |
 | P1 | Platform, jobs, RHI (Vulkan, D3D12), render graph, reflection, serialization, assets, input | done |
-| P2 | Editor shell following Unreal Engine workflow conventions ([ADR-0008](decisions/0008-editor-familiar-to-unreal-developers.md)): viewport, outliner, details, content browser, dockable saved layouts, remappable input with the Unreal-style default preset, undo, play-in-editor, prefabs | **next** |
-| P3 | Renderer v1 and the scalability framework | planned |
+| P2 | Editor shell following Unreal Engine workflow conventions ([ADR-0008](decisions/0008-editor-familiar-to-unreal-developers.md)): viewport, outliner, details, content browser, dockable saved layouts, remappable input with the Unreal-style default preset, undo, play-in-editor. Prefabs follow P2 ([ADR-0059](decisions/0059-prefabs-follow-the-p2-exit-gate.md)) | done |
+| P3 | Prefabs with overrides, the first item after P2 ([ADR-0059](decisions/0059-prefabs-follow-the-p2-exit-gate.md)); then renderer v1 and the scalability framework | **next** |
 | P4 | Game UI framework and designer | planned |
 | P5 | Gameplay core: physics, animation, audio, scripting, abilities, networking, dedicated server | planned |
 | P6 | Gameplay kit: inventory, interaction, equipment, crafting, quests, dialogue, save | planned |
@@ -243,6 +245,20 @@ Each phase ends when its exit criteria pass in CI.
 | P8 | Renderer v2: volumetrics, GPU particles, probe GI with bake-down, virtual shadow maps | planned |
 | P9 | Production hardening: packaging, crash reporting, localization, accessibility, profiler | planned |
 | P10 | 2D toolset | planned |
+
+P2's exit criterion: a scene can be built, saved, reopened and played in the editor without
+editing any file by hand, and every editor command is run by an automation script in the tests
+([ADR-0037](decisions/0037-editor-commands-transactions-selection-and-automation.md)). Two
+checks prove it:
+
+- The `editor_exit_gate_*` CTest tests (`editor/CMakeLists.txt`) run the editor twice on one
+  project. `tests/editor/exit_gate_build_save.json` builds a scene and saves it; a second run,
+  `tests/editor/exit_gate_reopen_play.json`, reopens it, checks every entity, plays and stops. They
+  run on the null device and on the software GPU, in Windows and Linux CI
+  ([editor UI guide](development/editor-ui.md#tests)).
+- The `editor_core` test suite fails when a command an editor session registers is not run by any
+  script in `tests/editor_core/scripts` (`tests/editor_core/AutomationTests.cpp`, "every
+  registered command is run by at least one script").
 
 Releases follow phases ([ADR-0002](decisions/0002-git-workflow-and-versioning.md)): version
 0.1.0 completed P1.

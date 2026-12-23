@@ -14,8 +14,10 @@ Ironthorn is a modular, 3D-first game engine that also does 2D, written in C++20
 
 > **Status: early development.** Phase P1, the engine's foundation, is complete and released as
 > [0.1.0](CHANGELOG.md): platform layer, jobs, the RHI on Direct3D 12 and Vulkan, render graph,
-> reflection, serialization, ECS, asset database and input. There is no editor, renderer or
-> gameplay yet. APIs will change without notice until 1.0.
+> reflection, serialization, ECS, asset database and input. Phase P2, the editor shell, is
+> complete and not yet released: viewport, Outliner, Details, Content Browser, dockable layouts,
+> remappable keys, undo and Play In Editor. Renderer v1 and the gameplay systems are planned
+> ([roadmap](docs/architecture.md#roadmap)). APIs will change without notice until 1.0.
 
 ## How it is built
 
