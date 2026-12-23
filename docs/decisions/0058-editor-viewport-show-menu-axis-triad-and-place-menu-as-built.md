@@ -1,7 +1,7 @@
 # ADR-0058: Editor viewport Show menu, axis triad and Place menu as built (amends 0042, 0045)
 
 - **Status:** Accepted (2026-12-22)
-- **Date:** 2026-12-10
+- **Date:** 2026-12-22
 - **Related:** amends [ADR-0042](0042-editor-viewport.md) rules 3, 4, 16, 19 and 29, and
   [ADR-0045](0045-editor-viewport-amendments-after-the-viewport-panel.md) items 8 and 9;
   [ADR-0006](0006-math-and-coordinate-conventions.md) (+Y up, right-handed),

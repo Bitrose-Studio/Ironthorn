@@ -35,7 +35,7 @@ The File dialogs change (Open Level and Save Level As dialogs, the shared unsave
 question, `ith.selection.set` out of the menus) fixed the second kind and added a test that runs
 every menu item, default key and toolbar button without arguments in three states. That test
 listed the first kind as known failures. This ADR records both changes as built, with tests; the
-gesture-check part is not yet committed.
+gesture-check part landed in commit 53c24fa.
 
 Prior art: Unreal's UI actions carry a `CanExecuteAction` delegate beside the action itself, which
 menus and toolbars use to grey an entry out
@@ -118,11 +118,11 @@ the input (the File dialogs), no menu where they can't (`ith.selection.set`).
 - Scripts are unaffected: the same command with explicit targets runs in any selection state.
 - A command now has two predicates; authors pick by rule 6's rule of thumb. A `canInvoke` must
   stay cheap, as it runs whenever a menu or toolbar is drawn.
-- Follow-up, not decided here: a disabled reason's tooltip starts with the command id
-  ("ith.edit.delete: Select an entity first"). This predates this ADR and applies to every
-  disabled reason; a separate change removes the prefix for all of them.
-- The `CommandDesc::category` header comment still reads "the menu it belongs to"; it should say
-  "grouping" (follow-up, code comment only).
+- Follow-up, done: a disabled reason's tooltip started with the command id
+  ("ith.edit.delete: Select an entity first"). This predated this ADR and applied to every
+  disabled reason; commit c620911 removed the prefix for all of them with `commandReason`.
+- Follow-up, done: the `CommandDesc::category` header comment read "the menu it belongs to"; it
+  now calls the category a grouping.
 - **Revisit when:**
   - an untitled level's Save in the unsaved-changes question is needed: chain Save Level As, then
     issue the original command again with `unsaved: "discard"` after the save lands;

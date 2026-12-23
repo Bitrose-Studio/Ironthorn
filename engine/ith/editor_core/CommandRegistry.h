@@ -69,7 +69,8 @@ struct CommandDesc {
     // In the ADR-0008 vocabulary, e.g. "Delete".
     std::string displayName;
     std::string tooltip;
-    // The menu it belongs to, e.g. "Edit".
+    // A grouping, e.g. "Edit", not a menu (ADR-0060 decision 7). The shell builds the File and Edit
+    // menus from the categories of those names; other categories have no menu.
     std::string category;
     CommandKind kind = CommandKind::Edit;
     // Edit commands only: the command runs on the game world while a play session exists, in a
