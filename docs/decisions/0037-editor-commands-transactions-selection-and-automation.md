@@ -5,7 +5,8 @@
   [ADR-0042](0042-editor-viewport.md), [ADR-0048](0048-editor-viewport-translate-gizmo-as-built.md),
   [ADR-0049](0049-editor-content-browser-v1.md), [ADR-0053](0053-play-in-editor-and-simulate.md),
   [ADR-0054](0054-play-in-editor-as-built.md),
-  [ADR-0060](0060-editor-gesture-checks-and-menu-commands-as-built.md)
+  [ADR-0060](0060-editor-gesture-checks-and-menu-commands-as-built.md),
+  [ADR-0061](0061-prefab-assets-instances-and-overrides.md)
 - **Date:** 2026-11-22
 - **Related:** amends [ADR-0033](0033-reflection-property-paths-and-patches.md) rule 12
   (`applyPatches`), [ADR-0032](0032-entity-references-stable-ids-and-world-copy.md) (stable ids
