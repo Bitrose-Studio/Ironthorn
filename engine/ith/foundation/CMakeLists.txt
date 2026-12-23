@@ -25,6 +25,7 @@ ith_add_module(foundation
         StringUtils.cpp
         Uuid.h
         Uuid.cpp
+        UuidInternal.h
         Version.h
         BuildInfo.h.in)
 

@@ -8,6 +8,7 @@
 //   const ith::Uuid id = ith::Uuid::generate();
 //   const std::string text = id.toString(); // "3f2b8c1e-9d4a-4c1b-8e2f-0a1b2c3d4e5f"
 //   const ith::Expected<ith::Uuid> parsed = ith::Uuid::parse(text);
+//   const ith::Uuid child = ith::Uuid::derive(id, localId); // the same for the same two ids
 //
 // The 128 bits are stored as two 64-bit halves in the order they are written: high() holds the
 // first 16 hexadecimal digits of the canonical text form and low() the last 16.
@@ -38,6 +39,20 @@ public:
     // std::random_device, so the call is thread-safe and takes no lock. The values are unique
     // for practical purposes but are not cryptographically secure: never use them as secrets.
     static Uuid generate();
+
+    // Returns the Uuid derived from `parent` and `name` (ADR-0061 rule 4): the RFC 9562 version 5
+    // Uuid with `parent` as the namespace and the 16 bytes of `name` (in text order) as the name.
+    //
+    // The result depends only on the two arguments, never on the platform or the build, and is
+    // defined for every pair, nil included. It differs from both arguments and changes when they
+    // are swapped, except with a negligible chance. Derived ids chain: derive(derive(i, a), b).
+    //
+    // Frozen: derived ids are stored in files, so this function can never change. The
+    // foundation.uuid tests pin its values.
+    //
+    // Thread-safe, allocation-free, one SHA-1 of 32 bytes. The ids are predictable by design:
+    // never use them as secrets.
+    [[nodiscard]] static Uuid derive(const Uuid& parent, const Uuid& name) noexcept;
 
     // Parses the canonical 8-4-4-4-12 hexadecimal form, in either letter case, with no braces
     // or surrounding whitespace. Fails with the error code "uuid.malformed" for anything else.
