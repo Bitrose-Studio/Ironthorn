@@ -105,7 +105,7 @@ std::string controlTooltip(const CommandDesc& command, const Keymap& keymap, std
     if (!chords.empty()) {
         tooltip += " (" + chordLabel(chords.front()) + ")";
     }
-    return tooltip + "\n" + (enabled ? command.tooltip : enabled.error().message);
+    return tooltip + "\n" + (enabled ? command.tooltip : commandReason(enabled.error().message, command.id));
 }
 
 // The named layouts, the default first, as the Window menu and the layout menu list them.
@@ -161,11 +161,12 @@ void drawMenuItem(EditorSession& session, const Keymap& keymap, EditorShellState
     const Expected<void> enabled = session.commands().canInvoke(session, id);
     const bool chosen =
         ImGui::MenuItem(label.c_str(), shortcut.empty() ? nullptr : shortcut.c_str(), false, enabled.hasValue());
-    state.menuItems.push_back({.command = std::string(id), .rect = rectOfItem(), .enabled = enabled.hasValue()});
+    const std::string tooltip = enabled ? command->tooltip : commandReason(enabled.error().message, id);
+    state.menuItems.push_back(
+        {.command = std::string(id), .rect = rectOfItem(), .enabled = enabled.hasValue(), .tooltip = tooltip});
     if (chosen) {
         runMenuCommand(session, id, state);
     }
-    const std::string& tooltip = enabled ? command->tooltip : enabled.error().message;
     if (!tooltip.empty()) {
         ImGui::SetItemTooltip("%s", tooltip.c_str());
     }
@@ -213,8 +214,9 @@ void drawPlaceMenu(EditorSession& session, EditorShellState& state) {
         const ImVec2 min = ImGui::GetItemRectMin();
         const ImVec2 max = ImGui::GetItemRectMax();
         state.place.button = {.x = min.x, .y = min.y, .width = max.x - min.x, .height = max.y - min.y};
-        ImGui::SetItemTooltip("%s", enabled ? "Add a shape in front of Viewport 1's camera"
-                                            : enabled.error().message.c_str());
+        const std::string tooltip = enabled ? std::string("Add a shape in front of Viewport 1's camera")
+                                            : commandReason(enabled.error().message, kCreate);
+        ImGui::SetItemTooltip("%s", tooltip.c_str());
     }
 }
 
@@ -285,7 +287,9 @@ void drawLayoutDropdown(EditorSession& session, EditorShellState& state) {
     ImGui::EndDisabled();
     if (!open) {
         state.layout.button = rectOfItem();
-        ImGui::SetItemTooltip("%s", enabled ? "Load a saved layout of the panels" : enabled.error().message.c_str());
+        const std::string tooltip =
+            enabled ? std::string("Load a saved layout of the panels") : commandReason(enabled.error().message, kLoad);
+        ImGui::SetItemTooltip("%s", tooltip.c_str());
     }
 }
 
@@ -735,8 +739,10 @@ void runMenuCommand(EditorSession& session, std::string_view id, EditorShellStat
         state.lastResult = {};
         state.status = command != nullptr ? command->displayName : std::string(id);
     } else {
+        // The log keeps the command id for the Output Log; the status bar shows the reason alone.
+        ITH_LOG_WARNING(Editor, "{}", result.error().message);
         state.lastResult = makeUnexpected(result.error());
-        state.status = result.error().message;
+        state.status = commandReason(result.error().message, id);
     }
 }
 
@@ -782,7 +788,7 @@ KeepChangesPrompt::KeepChangesPrompt(EditorSession& session, EditorShellState& s
         if (!result) {
             ITH_LOG_WARNING(Play, "{}", result.error().message);
             state.lastResult = makeUnexpected(result.error());
-            state.status = result.error().message;
+            state.status = commandReason(result.error().message, kKeepSimulationChanges);
             return true;
         }
         const std::string notice = keptChangesNotice(*result);

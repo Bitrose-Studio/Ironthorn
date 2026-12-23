@@ -30,10 +30,10 @@
 // - Query: reads only; always allowed.
 // While a level is being opened, Edit and Action commands are refused ("editor.document.busy").
 // canExecute, when set, runs next; its error comes back as "editor.command.disabled" with its
-// message, which menus show as the reason, except the refusals the Play In Editor spec names, which
-// keep their code: "editor.command.playing", "editor.command.interaction_open",
-// "editor.command.nested", "editor.document.busy" and every "editor.play.*" code. An unknown id is
-// "editor.command.unknown". Main thread only.
+// message after "<id>: ", which menus show without the id (commandReason) as the reason, except
+// the refusals the Play In Editor spec names, which keep their code: "editor.command.playing",
+// "editor.command.interaction_open", "editor.command.nested", "editor.document.busy" and every
+// "editor.play.*" code. An unknown id is "editor.command.unknown". Main thread only.
 //
 // A user's gesture (invoke: a key, a menu item, a toolbar button) runs a command without
 // arguments, so a command that takes its target from the editor's state when its arguments name
@@ -126,8 +126,9 @@ public:
     void setPrompt(std::string_view id, std::function<bool(EditorSession&)> prompt);
 
     // Whether a user's gesture can run `id` now: the checks of execute, then the command's
-    // canInvoke, whose error comes back as "editor.command.disabled" with its message. Menus and
-    // buttons that invoke a command are enabled by this, and show its error as the reason.
+    // canInvoke, whose error comes back as "editor.command.disabled" with its message after
+    // "<id>: ". Menus and buttons that invoke a command are enabled by this, and show its error
+    // without the id (commandReason) as the reason.
     [[nodiscard]] Expected<void> canInvoke(EditorSession& session, std::string_view id) const;
 
     // A user's gesture for the command `id` (a shortcut, a menu item): the checks of canInvoke, then
@@ -143,5 +144,11 @@ private:
     // How many executes are running, to tell a command's own transaction from an interaction's.
     std::size_t m_depth = 0;
 };
+
+// The reason in `message`, a refusal or failure of the command `id`, without the "<id>: " the
+// registry puts before it for scripts and the log: "Select an entity first" for
+// "ith.edit.delete: Select an entity first". Only that exact prefix is removed; any other message
+// comes back whole. What a disabled control's tooltip shows.
+[[nodiscard]] std::string commandReason(std::string_view message, std::string_view id);
 
 } // namespace ith

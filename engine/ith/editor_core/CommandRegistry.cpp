@@ -143,4 +143,11 @@ Expected<serialization::Value> CommandRegistry::invoke(EditorSession& session, s
     return execute(session, id);
 }
 
+std::string commandReason(std::string_view message, std::string_view id) {
+    if (!id.empty() && message.starts_with(id) && message.substr(id.size()).starts_with(": ")) {
+        return std::string(message.substr(id.size() + 2));
+    }
+    return std::string(message);
+}
+
 } // namespace ith

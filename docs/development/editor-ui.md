@@ -319,7 +319,13 @@ idle rate, 10 frames per second while one of its windows has focus and 2 while n
   registry's commands of those categories, the built-in ones in a fixed order (New Level, Open
   Level, Save, Save As; Undo, Redo, Duplicate, Delete, ...), each with its icon and the first chord
   the keymap binds to it ("Ctrl+Z"). A command that can't run now is disabled, its reason as the
-  tooltip. Choosing one runs
+  tooltip. Every disabled control's tooltip (menus, the main toolbar, the Outliner's Keep
+  Simulation Changes), the Content Browser's rename refusal and the status bar's message after a
+  failed run show the reason without the command id the registry puts before it for scripts and
+  the log (`commandReason`: "Select an entity first", not "ith.edit.delete: Select an entity
+  first"); a failed run from a menu or the toolbar logs its full message, with the id, as a
+  warning in the Output Log (category "Editor"). `MenuItemRect::tooltip` holds what an item's
+  tooltip says. Choosing one runs
   it through the registry as a user's gesture (`CommandRegistry::invoke`, so Rename starts renaming
   in the Outliner); a command that needs input asks for it through its prompt (see
   [File dialogs](#file-dialogs)). `ith.selection.set`, which only clicks and scripts can give

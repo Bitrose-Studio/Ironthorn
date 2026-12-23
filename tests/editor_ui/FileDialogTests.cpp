@@ -390,10 +390,13 @@ TEST_SUITE("editor_ui.file_dialogs") {
         };
         REQUIRE(deleteItem() != nullptr);
         CHECK_FALSE(deleteItem()->enabled);
+        // The reason without the command id, which only scripts and the log carry.
+        CHECK(deleteItem()->tooltip == "Select an entity first");
         rig.run("ith.selection.set", R"({"entities": [")" + entity + R"("]})");
         rig.frames(1);
         REQUIRE(deleteItem() != nullptr);
         CHECK(deleteItem()->enabled);
+        CHECK(deleteItem()->tooltip == rig.session.commands().find("ith.edit.delete")->tooltip);
     }
 
     TEST_CASE("File > Open Level lists the project's levels; a double-click opens one") {

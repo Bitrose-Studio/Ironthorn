@@ -217,7 +217,7 @@ void OutlinerPanel::drawContextMenu() {
             }
         }
         if (!enabled) {
-            ImGui::SetItemTooltip("%s", enabled.error().message.c_str());
+            ImGui::SetItemTooltip("%s", commandReason(enabled.error().message, kKeepSimulationChanges).c_str());
         }
         ImGui::EndPopup();
         return;

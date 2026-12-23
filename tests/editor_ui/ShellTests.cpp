@@ -253,12 +253,24 @@ TEST_SUITE("editor_ui.shell") {
         CHECK(documentTitle(session) == "Untitled *");
         runMenuCommand(session, "ith.edit.undo", state);
         CHECK(documentTitle(session) == "Untitled");
-        // A command that can't run reports why.
+        // A command that can't run reports why: the reason alone in the status bar, the full
+        // message with the command id in the result and as a warning in the log.
         runMenuCommand(session, "ith.edit.redo", state);
+        LogRingBuffer log(16);
+        REQUIRE(addLogSink(log.sink()).hasValue());
         runMenuCommand(session, "ith.edit.redo", state);
-        CHECK_FALSE(state.lastResult.hasValue());
+        removeLogSink(log.sink());
+        REQUIRE_FALSE(state.lastResult.hasValue());
+        const std::string& full = state.lastResult.error().message;
+        CHECK(full.starts_with("ith.edit.redo: "));
         CHECK_FALSE(state.status.empty());
+        CHECK(state.status == full.substr(std::string_view("ith.edit.redo: ").size()));
         CHECK(state.lastCommand == "ith.edit.redo");
+        std::vector<LogEntry> entries;
+        static_cast<void>(log.read(0, entries));
+        REQUIRE(entries.size() == 1);
+        CHECK(entries.front().level == LogLevel::Warning);
+        CHECK(entries.front().message == full);
     }
 
     TEST_CASE("the shell draws a main menu bar, the dock space and the status bar") {

@@ -247,6 +247,26 @@ TEST_SUITE("editor_core.commands") {
         undoAllRedoAll(session);
     }
 
+    TEST_CASE("commandReason drops only the command's own id before a message") {
+        using ith::commandReason;
+        CHECK(commandReason("ith.edit.delete: Select an entity first", "ith.edit.delete") == "Select an entity first");
+        // Another command's id, a longer id that starts with this one, and no prefix stay whole.
+        CHECK(commandReason("ith.edit.rename: Select an entity first", "ith.edit.delete") ==
+              "ith.edit.rename: Select an entity first");
+        CHECK(commandReason("ith.edit.delete_with_children: Select an entity first", "ith.edit.delete") ==
+              "ith.edit.delete_with_children: Select an entity first");
+        CHECK(commandReason("Select an entity first", "ith.edit.delete") == "Select an entity first");
+        // A ": " later in the message is part of the reason.
+        CHECK(commandReason("ith.edit.delete: entity 1: is locked", "ith.edit.delete") == "entity 1: is locked");
+        CHECK(commandReason("entity 1: is locked", "ith.edit.delete") == "entity 1: is locked");
+        // The id alone, the id without the space, and an empty id or message.
+        CHECK(commandReason("ith.edit.delete", "ith.edit.delete") == "ith.edit.delete");
+        CHECK(commandReason("ith.edit.delete:x", "ith.edit.delete") == "ith.edit.delete:x");
+        CHECK(commandReason("ith.edit.delete: ", "ith.edit.delete").empty());
+        CHECK(commandReason(": reason", "") == ": reason");
+        CHECK(commandReason("", "ith.edit.delete").empty());
+    }
+
     TEST_CASE("with nothing selected, a gesture for Delete, Delete with children, Duplicate or Rename is disabled; "
               "a script that names the entities still runs") {
         for (const char* id :
@@ -264,6 +284,7 @@ TEST_SUITE("editor_core.commands") {
             REQUIRE_FALSE(enabled.hasValue());
             CHECK(enabled.error().code == "editor.command.disabled");
             CHECK(enabled.error().message == std::string(id) + ": Select an entity first");
+            CHECK(ith::commandReason(enabled.error().message, id) == "Select an entity first");
             CHECK(commands.canExecute(session, id).hasValue());
             const ith::Expected<ith::serialization::Value> invoked = commands.invoke(session, id);
             REQUIRE_FALSE(invoked.hasValue());

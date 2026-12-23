@@ -1094,7 +1094,7 @@ void ContentBrowserPanel::drawRenameField(float width) {
         if (runCommand("ith.content.rename", args).has_value()) {
             return;
         }
-        m_renameError = m_notice;
+        m_renameError = commandReason(m_notice, "ith.content.rename");
         if (keepOpen) {
             m_renameFocus = true;
         } else {

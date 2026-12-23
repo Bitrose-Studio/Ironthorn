@@ -283,6 +283,7 @@ TEST_SUITE("editor_ui.play") {
             CHECK_FALSE(control(controls, "Simulate").enabled);
             CHECK_FALSE(control(controls, "Play").primary); // a disabled button never looks primary
             CHECK(control(controls, "Play").tooltip.find("\n") != std::string::npos);
+            CHECK(control(controls, "Play").tooltip.find("ith.play.") == std::string::npos); // no command id
             drag.cancel();
         }
 
@@ -294,6 +295,8 @@ TEST_SUITE("editor_ui.play") {
         CHECK(control(controls, "Stop").tooltip.starts_with("Stop (Escape)\n"));
         CHECK(control(controls, "Pause").command == "ith.play.pause");
         CHECK_FALSE(control(controls, "Step").enabled);
+        CHECK(control(controls, "Step").tooltip.starts_with("Step"));
+        CHECK(control(controls, "Step").tooltip.find("ith.play.step") == std::string::npos); // no command id
         CHECK(control(controls, "Eject").command == "ith.play.possess_or_eject");
         CHECK(control(controls, "Eject").tooltip.starts_with("Eject (F8)\n"));
         CHECK(std::ranges::none_of(controls, &PlayToolbarControl::primary));

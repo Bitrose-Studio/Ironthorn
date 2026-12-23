@@ -10,7 +10,8 @@
 // About Ironthorn, a dialog with the engine version and the third-party software with its versions
 // and licenses (ThirdPartyNotices.h); opening it changes nothing, so it is not a command, like the
 // Save Layout As dialog. A command that can't run now is shown disabled with its reason as the
-// tooltip; one that fails reports its error in the status bar.
+// tooltip; one that fails reports its error in the status bar, both without the command id
+// (commandReason), and logs the full error as a warning in the category "Editor".
 //
 // A menu item runs its command without arguments, as a user's gesture (CommandRegistry::invoke);
 // a command that needs input gets it through its prompt. The File commands' prompts
@@ -135,6 +136,9 @@ struct MenuItemRect {
     UiRect rect;
     // Whether a click can run it (CommandRegistry::canInvoke); a disabled item is greyed out.
     bool enabled = false;
+    // Its tooltip: the command's tooltip, or why it can't run now without the command id
+    // (commandReason).
+    std::string tooltip;
 };
 
 // The main toolbar's Place menu as the last frame drew it.
@@ -149,7 +153,8 @@ struct PlaceMenu {
 
 // What the shell keeps between frames.
 struct EditorShellState {
-    // The status bar's message: the last command chosen from a menu or the toolbar, or why it failed.
+    // The status bar's message: the last command chosen from a menu or the toolbar, or why it failed
+    // (without the command id; lastResult holds the full error).
     std::string status = "Ready";
     // The id of the last command chosen from a menu, and its result.
     std::string lastCommand;
