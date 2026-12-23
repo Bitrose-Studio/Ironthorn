@@ -1063,6 +1063,42 @@ TEST_SUITE("editor_core.content_files") {
         }
     }
 
+    TEST_CASE("with no content item selected, a gesture for Rename is disabled; a script that names the item, or "
+              "the tree's folder, still renames") {
+        Project p;
+        p.native("S/A.ithasset");
+        p.rescan();
+        p.navigate("S");
+        p.select({}, "replace");
+        ith::CommandRegistry& commands = p.session->commands();
+        constexpr std::string_view kRename = "ith.content.rename";
+
+        const ith::Expected<void> enabled = commands.canInvoke(*p.session, kRename);
+        REQUIRE_FALSE(enabled.hasValue());
+        CHECK(enabled.error().code == "editor.command.disabled");
+        CHECK(enabled.error().message == "ith.content.rename: Select an item first");
+        const ith::Expected<Value> invoked = commands.invoke(*p.session, kRename);
+        REQUIRE_FALSE(invoked.hasValue());
+        CHECK(invoked.error().code == "editor.command.disabled");
+        CHECK(p.model().prompt() == nullptr);
+
+        // A script names the item.
+        const Value renamed = p.execute("ith.content.rename", R"({"item": {"path": "S/A.ithasset"}, "name": "B"})");
+        CHECK(textOf(renamed, "path") == "S/B.ithasset");
+        p.select({}, "replace");
+
+        // With the tree's focus the gesture renames the current folder, selection or not.
+        p.model().setKeyboardFocus(true);
+        p.model().setTreeFocus(true);
+        CHECK(commands.canInvoke(*p.session, kRename).hasValue());
+        p.model().setKeyboardFocus(true); // back in the asset view
+        CHECK_FALSE(commands.canInvoke(*p.session, kRename).hasValue());
+
+        // A selected item enables it again.
+        p.select({"S/B.ithasset"}, "replace");
+        CHECK(commands.canInvoke(*p.session, kRename).hasValue());
+    }
+
     TEST_CASE("without an asset database the file operations fail") {
         ith::EditorSession session(ith::test::editor::types());
         for (const std::string_view id :

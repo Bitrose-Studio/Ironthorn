@@ -158,10 +158,10 @@ void drawMenuItem(EditorSession& session, const Keymap& keymap, EditorShellState
         (icon != nullptr ? iconText(*icon) + "  " : std::string()) + command->displayName + "###" + std::string(id);
     const std::vector<Chord> chords = keymap.chordsOf(id);
     const std::string shortcut = chords.empty() ? std::string() : chordLabel(chords.front());
-    const Expected<void> enabled = session.commands().canExecute(session, id);
+    const Expected<void> enabled = session.commands().canInvoke(session, id);
     const bool chosen =
         ImGui::MenuItem(label.c_str(), shortcut.empty() ? nullptr : shortcut.c_str(), false, enabled.hasValue());
-    state.menuItems.push_back({.command = std::string(id), .rect = rectOfItem()});
+    state.menuItems.push_back({.command = std::string(id), .rect = rectOfItem(), .enabled = enabled.hasValue()});
     if (chosen) {
         runMenuCommand(session, id, state);
     }
@@ -607,7 +607,7 @@ std::vector<PlayToolbarControl> playToolbarControls(EditorSession& session, cons
         if (desc == nullptr) {
             return;
         }
-        const Expected<void> enabled = session.commands().canExecute(session, command);
+        const Expected<void> enabled = session.commands().canInvoke(session, command);
         std::string tooltip = controlTooltip(*desc, keymap, label, enabled);
         const auto choice = std::ranges::find(kToolbarChoices, label, &ToolbarChoice::label);
         ITH_ASSERT_MSG(choice != kToolbarChoices.end(), "every toolbar label is in kToolbarChoices");
@@ -646,7 +646,7 @@ std::array<ToolButton, 3> transformToolButtons(EditorSession& session, const Key
                   .active = choice.tool == current,
                   .tooltip = std::string(choice.label)};
         if (const CommandDesc* desc = session.commands().find(choice.command); desc != nullptr) {
-            const Expected<void> enabled = session.commands().canExecute(session, choice.command);
+            const Expected<void> enabled = session.commands().canInvoke(session, choice.command);
             button.enabled = enabled.hasValue();
             button.tooltip = controlTooltip(*desc, keymap, choice.label, enabled);
         }
@@ -798,9 +798,12 @@ void drawEditorShell(EditorSession& session, const Keymap& keymap, EditorShellSt
     showPlayViewport(session, state);
     state.menuItems.clear();
     if (ImGui::BeginMainMenuBar()) {
-        for (const std::string_view menu : kShellMenus) {
+        for (std::size_t index = 0; index < kShellMenus.size(); ++index) {
+            const std::string_view menu = kShellMenus[index];
             const std::string name(menu);
-            if (ImGui::BeginMenu(name.c_str())) {
+            const bool open = ImGui::BeginMenu(name.c_str());
+            state.menuTitles[index] = rectOfItem();
+            if (open) {
                 if (menu == "Window") {
                     drawWindowMenu(session, state);
                 } else if (menu == "Help") {

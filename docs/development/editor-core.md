@@ -37,8 +37,9 @@ matches it. Systems that run in the editor world write only Transient data.
 ## Commands
 
 Every action is a command with a stable id (`ith.<area>.<verb>`), a display name, a tooltip, a
-menu category, a kind, an optional `canExecute` and `execute`. Menus, the toolbar, shortcuts,
-panels and automation all call `registry.execute(session, id, args)`.
+menu category, a kind, an optional `canExecute`, an optional `canInvoke` and `execute`. Panels
+and automation call `registry.execute(session, id, args)`; menus, the toolbar and shortcuts, a
+user's gestures, go through `registry.invoke(session, id)` (see [Prompts](#prompts)).
 
 | Kind | What it is | Refused |
 |---|---|---|
@@ -53,6 +54,17 @@ reason, except the refusals the Play In Editor spec names, which keep their code
 `editor.document.busy` and every `editor.play.*` code. Arguments and results are JSON objects (`serialization::Value`): entities by
 stable id, components by fully qualified type name, values as `fromValue` reads them, unknown
 fields refused. Commands that take `ids` use the active selection when it is left out.
+
+A command can also have a `canInvoke`: whether a user's gesture, which gives no arguments, can run
+it now. `CommandRegistry::canInvoke(session, id)` runs the checks of `execute`, then the command's
+`canInvoke`, whose error comes back as `editor.command.disabled` with its reason; `invoke` checks
+it first, and menus and toolbar buttons are enabled and show their reason by it. `execute` never
+checks it, so a script that names its targets runs whatever is selected. Commands that act on the
+selection when their arguments name nothing set it: `ith.edit.delete`, `delete_with_children`,
+`duplicate`, `rename` and `ith.viewport.snap_to_floor` are disabled with nothing selected ("Select
+an entity first"), and `ith.content.rename` with no content item selected, unless the folder tree
+has the focus ("Select an item first"). Run by `execute` without targets, they still fail with
+`editor.command.invalid_args` (`editor.content.not_found` for the content rename).
 
 `CommandDesc::playEditable` marks the `Edit` commands that run on the game world while a play
 session exists ([ADR-0053](../decisions/0053-play-in-editor-and-simulate.md) decision 13): the four
@@ -446,7 +458,7 @@ take a `"viewport"` argument use `ith::kDefaultViewport` (`ith.viewport.1`) when
 | `ith.viewport.translate_tool`, `rotate_tool`, `scale_tool` | W, E, R | Action | Selects the tool; returns `{"tool": "translate"}` and so on |
 | `ith.viewport.cycle_tool` | Space | Action | Translate → rotate → scale → translate |
 | `ith.viewport.focus_selection` | F | Action | Frames the selection in `"viewport"`; disabled with an empty selection; not undoable |
-| `ith.viewport.snap_to_floor` | End | Edit | Drops the selection (or `"ids"`) onto what is below it; one undo entry |
+| `ith.viewport.snap_to_floor` | End | Edit | Drops the selection (or `"ids"`) onto what is below it; one undo entry. A gesture with nothing selected is disabled (`canInvoke`) |
 | `ith.viewport.toggle_gizmo_space` | Ctrl + Grave | Action | World ↔ local; Ctrl + Grave works in every tool, Scale included; returns `{"space": ...}` |
 | `ith.viewport.set_snap` | | Action | Sets one tool's snapping (below); returns `{"tool", "enabled", "step"}` |
 | `ith.viewport.game_view` | G | Action | Toggles the game-view flag of `"viewport"` |
@@ -1065,7 +1077,7 @@ with nothing to act on they return null. Content paths and their helpers (`conte
 | Id | Arguments | What it does |
 |---|---|---|
 | `ith.content.new_folder` | `parent` (else the current folder), `name` | Creates the folder (`New Folder`, `New Folder_2`, … without `name`) and selects it; without `name` also starts its inline rename (`prompt`: `rename`). Returns `path` |
-| `ith.content.rename` | `item` (else the current folder when the folder tree has the focus, `ContentBrowserModel::treeFocus`, else the primary item), `name` | Without `name`: the rename prompt, `{path, name, extension}`. With it: renames an asset (id and sidecar kept), a folder (one move, ids inside kept) or a problem entry's file; the same name does nothing. Refuses the root (`editor.content.root`), sidecars (`editor.content.invalid_target`), invalid names (`editor.content.invalid_name`) and taken ones. Returns `path` (and `id`) |
+| `ith.content.rename` | `item` (else the current folder when the folder tree has the focus, `ContentBrowserModel::treeFocus`, else the primary item), `name` | Without `name`: the rename prompt, `{path, name, extension}`. With it: renames an asset (id and sidecar kept), a folder (one move, ids inside kept) or a problem entry's file; the same name does nothing. Refuses the root (`editor.content.root`), sidecars (`editor.content.invalid_target`), invalid names (`editor.content.invalid_name`) and taken ones. Returns `path` (and `id`). A gesture with no item selected, outside the folder tree, is disabled (`canInvoke`) |
 | `ith.content.move` | `items`, `folder` | All or nothing first: no problem entries, no folder into itself or below (`editor.content.invalid_target`), every name free in the target (`editor.content.exists`, listing them). Items already there are left out. Moves in order; a failure stops it. Returns `moved`, `failed` (with `code` and `message`) and `skipped` (not tried after the failure) |
 | `ith.content.duplicate` | `items` | Copies each asset to `<base>_<n>` with a new id and selects the copies; folders and problem entries are `skipped` with the reason; a failure stops it. Duplicating the dirty open level copies its saved file and logs it. Returns `created`, `skipped`, `failed` |
 | `ith.content.delete` | `items` (else the current folder when the folder tree has the focus, else the selection), `confirmed` | Without `confirmed`: `{deleted: false, preview}`, the preview listing the `items` (folders with their `assets` and `otherFiles`, the files the browser doesn't show), the totals, `uses` (each used asset with its users outside the deleted set: native assets and sidecars from `AssetDatabase::findUsers`, and the open level's current state, `openLevel` and `unsaved` when only it refers) and `unreadable` files. With it: files first, then folders from the deepest up, each failure listed and the rest going on; references in users stay and load as placeholders. Refuses the root (`editor.content.root`), also when the tree has the focus with the root current. Returns `deleted`, `failed` |
@@ -1084,7 +1096,8 @@ session.commands().setPrompt("ith.edit.rename",
 ```
 
 Shortcuts and menus call `registry.invoke(session, id)`, a user's gesture. It runs the command's
-checks, then its prompt, which starts gathering the input (inline rename) and later runs the
+checks and its `canInvoke` (so F2 with nothing selected starts no rename), then its prompt, which
+starts gathering the input (inline rename) and later runs the
 command with its arguments. A prompt that returns false, or no prompt at all, runs the command
 without arguments. Automation calls `execute` with arguments and never prompts.
 

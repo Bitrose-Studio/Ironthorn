@@ -39,6 +39,7 @@ namespace ith {
 namespace {
 
 using detail::childrenOf;
+using detail::entitySelected;
 using detail::hasAncestorIn;
 using detail::invalidArgs;
 using detail::optionalString;
@@ -129,13 +130,6 @@ Expected<Value> cycleTool(EditorSession& session, const Value& /*args*/) {
 }
 
 // --- Focus ---
-
-Expected<void> somethingSelected(EditorSession& session) {
-    if (session.active().selection.empty()) {
-        return makeError("editor.selection.empty", "Select something to focus on");
-    }
-    return {};
-}
 
 // Frames the union of the active selection's world bounds in the world the viewport draws (ADR-0053
 // decision 16); an entity without a shape adds its position.
@@ -396,12 +390,13 @@ void registerViewportCommands(CommandRegistry& registry) {
                   .tooltip = "Frame the selection in the viewport",
                   .category = "Viewport",
                   .kind = CommandKind::Action,
-                  .canExecute = &somethingSelected,
+                  .canExecute = &entitySelected,
                   .execute = &focusSelection});
     registry.add({.id = "ith.viewport.snap_to_floor",
                   .displayName = "Snap to Floor",
                   .tooltip = "Drop the selection onto the ground or the shape below it",
                   .category = "Edit",
+                  .canInvoke = &entitySelected,
                   .execute = &snapToFloor});
     registry.add({.id = "ith.viewport.toggle_gizmo_space",
                   .displayName = "Toggle World/Local",

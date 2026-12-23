@@ -547,7 +547,7 @@ TEST_SUITE("editor_core.viewports") {
         const auto disabled = session.commands().canExecute(session, "ith.viewport.focus_selection");
         REQUIRE_FALSE(disabled.hasValue());
         CHECK(disabled.error().code == "editor.command.disabled");
-        CHECK(disabled.error().message.find("Select something to focus on") != std::string::npos);
+        CHECK(disabled.error().message == "ith.viewport.focus_selection: Select an entity first");
         fails(session, "ith.viewport.focus_selection", "{}", "editor.command.disabled");
 
         create(session, 1, {2.0f, 1.0f, -3.0f}, ith::Shape::Cube, {2.0f, 1.0f, 4.0f});
@@ -616,6 +616,29 @@ TEST_SUITE("editor_core.viewports") {
         run(session, "ith.viewport.snap_to_floor");
         CHECK(session.document().history().entries().size() == after);
         fails(session, "ith.viewport.snap_to_floor", R"({"ids": []})", "editor.command.invalid_args");
+    }
+
+    TEST_CASE("Snap to Floor with nothing selected: disabled for a gesture, run by a script that names the entities") {
+        EditorSession session(types());
+        create(session, 1, {0.0f, 4.0f, 0.0f}, ith::Shape::Cube);
+        run(session, "ith.edit.select_none");
+        constexpr std::string_view kSnap = "ith.viewport.snap_to_floor";
+
+        const ith::Expected<void> enabled = session.commands().canInvoke(session, kSnap);
+        REQUIRE_FALSE(enabled.hasValue());
+        CHECK(enabled.error().code == "editor.command.disabled");
+        CHECK(enabled.error().message == "ith.viewport.snap_to_floor: Select an entity first");
+        const ith::Expected<ith::serialization::Value> invoked = session.commands().invoke(session, kSnap);
+        REQUIRE_FALSE(invoked.hasValue());
+        CHECK(invoked.error().code == "editor.command.disabled");
+        CHECK(same(translationOf(session, 1), {0.0f, 4.0f, 0.0f}));
+
+        run(session, kSnap, R"({"ids": [")" + idText(1) + R"("]})");
+        CHECK(same(translationOf(session, 1), {0.0f, 0.5f, 0.0f}));
+        CHECK(session.document().selection().empty());
+
+        select(session, {1});
+        CHECK(session.commands().canInvoke(session, kSnap).hasValue());
     }
 
     TEST_CASE("Snap to Floor moves roots; children follow and never support their root") {

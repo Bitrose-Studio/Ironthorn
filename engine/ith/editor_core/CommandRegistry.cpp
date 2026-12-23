@@ -113,11 +113,27 @@ void CommandRegistry::setPrompt(std::string_view id, std::function<bool(EditorSe
     }
 }
 
-Expected<serialization::Value> CommandRegistry::invoke(EditorSession& session, std::string_view id) {
-    if (const auto prompt = m_prompts.find(id); prompt != m_prompts.end()) {
-        if (Expected<void> allowed = canExecute(session, id); !allowed) {
-            return makeUnexpected(std::move(allowed).error());
+Expected<void> CommandRegistry::canInvoke(EditorSession& session, std::string_view id) const {
+    const CommandDesc* command = find(id);
+    if (command == nullptr) {
+        return makeError("editor.command.unknown", "no command " + std::string(id));
+    }
+    if (Expected<void> allowed = check(session, *command); !allowed) {
+        return allowed;
+    }
+    if (command->canInvoke) {
+        if (Expected<void> ready = command->canInvoke(session); !ready) {
+            return makeError("editor.command.disabled", command->id + ": " + ready.error().message);
         }
+    }
+    return {};
+}
+
+Expected<serialization::Value> CommandRegistry::invoke(EditorSession& session, std::string_view id) {
+    if (Expected<void> allowed = canInvoke(session, id); !allowed) {
+        return makeUnexpected(std::move(allowed).error());
+    }
+    if (const auto prompt = m_prompts.find(id); prompt != m_prompts.end()) {
         // A copy: the prompt may change the prompts.
         const std::function<bool(EditorSession&)> start = prompt->second;
         if (start(session)) {

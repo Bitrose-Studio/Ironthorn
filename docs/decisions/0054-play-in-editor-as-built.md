@@ -1,6 +1,7 @@
 # ADR-0054: Play In Editor as built (amends 0027, 0033, 0037, 0053)
 
 - **Status:** Accepted (2026-11-28)
+- **Amended by:** [ADR-0060](0060-editor-gesture-checks-and-menu-commands-as-built.md)
 - **Date:** 2026-11-28
 - **Related:** amends [ADR-0053](0053-play-in-editor-and-simulate.md) rules 1, 2, 4 to 13, 18, 20 to 22
   and 24 to 28, and [ADR-0033](0033-reflection-property-paths-and-patches.md) rule 16, which

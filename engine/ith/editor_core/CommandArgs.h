@@ -56,6 +56,12 @@ optionalString(std::string_view command, const serialization::Value& args, std::
 [[nodiscard]] Expected<std::vector<Entity>> targets(EditorSession& session, std::string_view command,
                                                     const serialization::Value& args);
 
+// Whether the active selection holds an entity: the canInvoke of the commands that act on the
+// selection when their arguments name no entity, and Focus's canExecute. While nothing is selected it
+// fails with the reason "Select an entity first"; the registry passes on only that message, as the
+// reason of "editor.command.disabled".
+[[nodiscard]] Expected<void> entitySelected(EditorSession& session);
+
 // The mapping that writes an entity of `world` as its stable id (the nil id when it has none or
 // belongs to another world) and reads an id as `world`'s live entity with it. `world` must outlive it.
 [[nodiscard]] serialization::EntityMapping stableIdMapping(const World& world);

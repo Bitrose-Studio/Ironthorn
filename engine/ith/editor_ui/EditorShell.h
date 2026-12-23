@@ -84,7 +84,7 @@ struct ToolButton {
     Icon icon;
     // The tool is the current one (Viewports::tool()).
     bool active = false;
-    // Whether the command can run now (CommandRegistry::canExecute).
+    // Whether a click can run the command now (CommandRegistry::canInvoke).
     bool enabled = false;
     // The label with the first chord the keymap binds ("Translate (W)"), then, on a second line, the
     // command's tooltip, or why it can't run now.
@@ -118,7 +118,7 @@ struct PlayToolbarControl {
     std::string_view label;
     // The icon before the label.
     Icon icon;
-    // Whether the command can run now (CommandRegistry::canExecute).
+    // Whether a click can run the command now (CommandRegistry::canInvoke).
     bool enabled = false;
     // Drawn as the primary action (an accent fill): Play, while it can run.
     bool primary = false;
@@ -133,6 +133,8 @@ struct PlayToolbarControl {
 struct MenuItemRect {
     std::string command;
     UiRect rect;
+    // Whether a click can run it (CommandRegistry::canInvoke); a disabled item is greyed out.
+    bool enabled = false;
 };
 
 // The main toolbar's Place menu as the last frame drew it.
@@ -179,6 +181,8 @@ struct EditorShellState {
     // The command items of the open File or Edit menu as the last frame drew them; empty while
     // neither is open.
     std::vector<MenuItemRect> menuItems;
+    // The menu bar's titles, in kShellMenus order, as the last frame drew them.
+    std::array<UiRect, kShellMenus.size()> menuTitles{};
 };
 
 // The transform tool buttons of the main toolbar, left to right: Translate, Rotate and Scale, the

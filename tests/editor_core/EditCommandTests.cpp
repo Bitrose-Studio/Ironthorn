@@ -76,6 +76,7 @@ TEST_SUITE("editor_core.commands") {
     TEST_CASE("the registry refuses unknown commands, bad arguments, edits while playing or mid-interaction") {
         EditorSession session(types());
         fails(session, "ith.no_such_command", "{}", "editor.command.unknown");
+        CHECK(session.commands().canInvoke(session, "ith.no_such_command").error().code == "editor.command.unknown");
         fails(session, "ith.entity.create", "[1]", "editor.command.invalid_args");
         fails(session, "ith.edit.undo", "{}", "editor.command.disabled"); // nothing to undo
         create(session, 1);
@@ -244,6 +245,44 @@ TEST_SUITE("editor_core.commands") {
         CHECK(childrenOf(session, 1).size() == 2); // entity 3 was not selected and is not copied
         CHECK(roots(session) == std::vector<Entity>{entityOf(session, 1), parentCopy});
         undoAllRedoAll(session);
+    }
+
+    TEST_CASE("with nothing selected, a gesture for Delete, Delete with children, Duplicate or Rename is disabled; "
+              "a script that names the entities still runs") {
+        for (const char* id :
+             {"ith.edit.delete", "ith.edit.delete_with_children", "ith.edit.duplicate", "ith.edit.rename"}) {
+            CAPTURE(id);
+            EditorSession session(types());
+            ith::CommandRegistry& commands = session.commands();
+            create(session, 1);
+            create(session, 2);
+            run(session, "ith.edit.select_none");
+            const std::string before = levelText(session);
+
+            // Disabled for a gesture, with the reason menus show; execute's own checks pass.
+            const ith::Expected<void> enabled = commands.canInvoke(session, id);
+            REQUIRE_FALSE(enabled.hasValue());
+            CHECK(enabled.error().code == "editor.command.disabled");
+            CHECK(enabled.error().message == std::string(id) + ": Select an entity first");
+            CHECK(commands.canExecute(session, id).hasValue());
+            const ith::Expected<ith::serialization::Value> invoked = commands.invoke(session, id);
+            REQUIRE_FALSE(invoked.hasValue());
+            CHECK(invoked.error().code == "editor.command.disabled");
+            CHECK(levelText(session) == before);
+            // A script without targets still learns what is missing.
+            fails(session, id, "{}", "editor.command.invalid_args");
+
+            // A script naming the entity runs with nothing selected.
+            const std::string args = std::string(id) == "ith.edit.rename"
+                                         ? R"({"id": )" + quoted(1) + R"(, "label": "Named"})"
+                                         : R"({"ids": [)" + quoted(1) + "]}";
+            run(session, id, args);
+            CHECK(levelText(session) != before);
+
+            // With a selection the gesture is enabled again.
+            run(session, "ith.selection.set", R"({"entities": [)" + quoted(2) + "]}");
+            CHECK(commands.canInvoke(session, id).hasValue());
+        }
     }
 
     TEST_CASE("selection commands: set with modes, select all in Outliner order, select none") {

@@ -206,7 +206,7 @@ void OutlinerPanel::drawContextMenu() {
     }
     // While playing the structure is read-only; values of the game world can be kept (spec 3.12).
     if (m_session->play() != nullptr) {
-        const Expected<void> enabled = m_session->commands().canExecute(*m_session, kKeepSimulationChanges);
+        const Expected<void> enabled = m_session->commands().canInvoke(*m_session, kKeepSimulationChanges);
         const std::string label = iconText(icons::kKeepChanges) + "  Keep Simulation Changes";
         if (ImGui::MenuItem(label.c_str(), nullptr, false, enabled.hasValue())) {
             // A user's gesture: the shell's prompt, when registered, shows the result.

@@ -43,6 +43,7 @@ using detail::checkEditable;
 using detail::childrenOf;
 using detail::componentType;
 using detail::defaultValueAt;
+using detail::entitySelected;
 using detail::idValue;
 using detail::invalidArgs;
 using detail::liveEntity;
@@ -798,6 +799,7 @@ void addEntityCommands(CommandRegistry& registry) {
                   .displayName = "Rename",
                   .tooltip = "Change the name the Outliner shows",
                   .category = "Edit",
+                  .canInvoke = &entitySelected,
                   .execute = &rename});
     registry.add(
         {.id = "ith.entity.attach",
@@ -860,6 +862,7 @@ void addEntityCommands(CommandRegistry& registry) {
                   .displayName = "Delete",
                   .tooltip = "Delete the entities; their other children stay where they are",
                   .category = "Edit",
+                  .canInvoke = &entitySelected,
                   .execute = [](EditorSession& session, const Value& args) {
                       return deleteEntities(session, args, false, "ith.edit.delete");
                   }});
@@ -867,6 +870,7 @@ void addEntityCommands(CommandRegistry& registry) {
                   .displayName = "Delete with Children",
                   .tooltip = "Delete the entities and everything below them",
                   .category = "Edit",
+                  .canInvoke = &entitySelected,
                   .execute = [](EditorSession& session, const Value& args) {
                       return deleteEntities(session, args, true, "ith.edit.delete_with_children");
                   }});
@@ -874,6 +878,7 @@ void addEntityCommands(CommandRegistry& registry) {
                   .displayName = "Duplicate",
                   .tooltip = "Copy the entities next to themselves; the copies become the selection",
                   .category = "Edit",
+                  .canInvoke = &entitySelected,
                   .execute = &duplicate});
 }
 

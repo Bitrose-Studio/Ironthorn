@@ -4,8 +4,9 @@
 // gesture sweep: every File and Edit menu item, Keep Simulation Changes, every command the engine
 // keymap binds, the main toolbar's buttons, the Content Drawer button and Reset Layout, run without
 // arguments in three states (an entity and a content item selected; the same during Play; nothing
-// selected), never fail for want of input (invalid_args, unsaved_changes, no_path) except the
-// commands of knownMissingInput with nothing selected, and are otherwise refused only for their state.
+// selected), never fail for want of input (invalid_args, unsaved_changes, no_path), and are otherwise
+// refused only for their state; with nothing selected, the commands that act on the selection are
+// disabled.
 
 #include "ith/asset_database/AssetDatabase.h"
 #include "ith/asset_database/Importer.h"
@@ -258,25 +259,23 @@ enum class SweepState : std::uint8_t {
 } // namespace
 
 TEST_SUITE("editor_ui.file_dialogs") {
-    TEST_CASE("menu items, toolbar buttons and default keys don't fail for want of input, in three states, except "
-              "knownMissingInput with nothing selected") {
+    TEST_CASE("menu items, toolbar buttons and default keys don't fail for want of input, in three states; with "
+              "nothing selected the selection's commands are disabled") {
         // The codes of a command run without the input it needs: arguments, the unsaved-changes
         // answer, or a path for a level without a file.
         const std::set<std::string> missingInput = {"editor.command.invalid_args", "editor.document.unsaved_changes",
                                                     "editor.document.no_path"};
-        // The commands that fail with invalid_args ("nothing selected") when nothing is selected:
-        // their menu items and keys are enabled then. A follow-up commit gives them a canExecute and
-        // deletes this set.
-        const std::set<std::string> knownMissingInput = {"ith.edit.delete", "ith.edit.delete_with_children",
-                                                         "ith.edit.duplicate", "ith.edit.rename",
-                                                         "ith.viewport.snap_to_floor"};
+        // The commands that act on the selection when run without arguments: disabled with nothing
+        // selected (their canInvoke), so their menu items are greyed out and their keys do nothing.
+        const std::set<std::string> needSelection = {
+            "ith.edit.delete", "ith.edit.delete_with_children", "ith.edit.duplicate",
+            "ith.edit.rename", "ith.viewport.snap_to_floor",    "ith.content.rename"};
         // Every other refusal is a state the command can't run in: disabled (Immersive Mode, Step
-        // while not paused), the play-state rules, the editor commands refused while playing, and
-        // ith.content.rename (F2 in the Content Browser) with no content item selected, which
-        // reports "no item is given or selected" as editor.content.not_found.
+        // while not paused, the commands above with nothing selected), the play-state rules and the
+        // editor commands refused while playing.
         const std::set<std::string> stateRefusals = {"editor.command.disabled", "editor.command.playing",
                                                      "editor.play.not_running", "editor.play.not_paused",
-                                                     "editor.play.running",     "editor.content.not_found"};
+                                                     "editor.play.running"};
         const std::set<std::string> ids = gestureCommands();
         CHECK(ids.contains("ith.file.open_level"));
         CHECK(ids.contains("ith.play.step"));           // from the toolbar during Play
@@ -284,6 +283,7 @@ TEST_SUITE("editor_ui.file_dialogs") {
         for (const SweepState sweep : {SweepState::Selected, SweepState::Playing, SweepState::NothingSelected}) {
             CAPTURE(static_cast<int>(sweep));
             std::set<std::string> failing;
+            std::set<std::string> disabled;
             for (const std::string& id : ids) {
                 CAPTURE(id);
                 GestureRig rig;
@@ -312,11 +312,17 @@ TEST_SUITE("editor_ui.file_dialogs") {
                 } else {
                     CHECK(stateRefusals.contains(code));
                 }
+                if (code == "editor.command.disabled") {
+                    disabled.insert(id);
+                }
             }
+            CHECK(failing.empty());
             if (sweep == SweepState::NothingSelected) {
-                CHECK(failing == knownMissingInput);
-            } else {
-                CHECK(failing.empty());
+                for (const std::string& id : needSelection) {
+                    CAPTURE(id);
+                    CHECK(ids.contains(id));
+                    CHECK(disabled.contains(id));
+                }
             }
         }
     }
@@ -367,6 +373,27 @@ TEST_SUITE("editor_ui.file_dialogs") {
         CHECK(commands.invoke(rig.session, "ith.file.new_level").hasValue());
         CHECK_FALSE(state.unsaved.open);
         CHECK(rig.session.document().path().empty());
+    }
+
+    TEST_CASE("the Edit menu greys out Delete while nothing is selected, and enables it with a selection") {
+        ShellRig rig;
+        const std::string entity = rig.session.document().selection().entities().front().toString();
+        rig.run("ith.edit.select_none", "{}");
+        rig.click(rig.state.menuTitles[1]); // Edit
+        const auto deleteItem = [&rig]() -> const MenuItemRect* {
+            for (const MenuItemRect& drawn : rig.state.menuItems) {
+                if (drawn.command == "ith.edit.delete") {
+                    return &drawn;
+                }
+            }
+            return nullptr;
+        };
+        REQUIRE(deleteItem() != nullptr);
+        CHECK_FALSE(deleteItem()->enabled);
+        rig.run("ith.selection.set", R"({"entities": [")" + entity + R"("]})");
+        rig.frames(1);
+        REQUIRE(deleteItem() != nullptr);
+        CHECK(deleteItem()->enabled);
     }
 
     TEST_CASE("File > Open Level lists the project's levels; a double-click opens one") {

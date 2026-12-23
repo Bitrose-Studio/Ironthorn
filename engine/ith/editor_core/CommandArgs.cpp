@@ -128,6 +128,13 @@ Expected<std::vector<Entity>> targets(EditorSession& session, std::string_view c
     return entities;
 }
 
+Expected<void> entitySelected(EditorSession& session) {
+    if (session.active().selection.empty()) {
+        return makeError("editor.selection.empty", "Select an entity first");
+    }
+    return {};
+}
+
 // A component type of the session's registry that commands may add, remove or edit.
 Expected<const TypeInfo*> componentType(const EditorSession& session, std::string_view command, std::string_view name) {
     const TypeInfo* type = session.types().find(name);

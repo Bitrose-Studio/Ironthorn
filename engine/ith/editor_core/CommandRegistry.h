@@ -34,6 +34,13 @@
 // keep their code: "editor.command.playing", "editor.command.interaction_open",
 // "editor.command.nested", "editor.document.busy" and every "editor.play.*" code. An unknown id is
 // "editor.command.unknown". Main thread only.
+//
+// A user's gesture (invoke: a key, a menu item, a toolbar button) runs a command without
+// arguments, so a command that takes its target from the editor's state when its arguments name
+// none (Delete, Rename: the selection) refuses a gesture while that state has none. Its canInvoke
+// says so after the checks of execute, as "editor.command.disabled", and canInvoke(session, id) is
+// what menus and buttons grey out by. execute never runs it, so a script that names its targets
+// runs with nothing selected.
 
 #include "ith/foundation/Expected.h"
 #include "ith/serialization/Value.h"
@@ -76,6 +83,9 @@ struct CommandDesc {
     bool runsDuringInteraction = false;
     // Optional: whether the command can run now; the error says why not.
     std::function<Expected<void>(EditorSession&)> canExecute;
+    // Optional: whether a gesture, which gives no arguments, can run the command now; the error says
+    // why not ("Select an entity first"). Checked by canInvoke() and invoke(), never by execute().
+    std::function<Expected<void>(EditorSession&)> canInvoke;
     // Required. Validates `args` (failing with "editor.command.invalid_args") and runs.
     std::function<Expected<serialization::Value>(EditorSession&, const serialization::Value& args)> execute;
 };
@@ -115,7 +125,12 @@ public:
     // registered.
     void setPrompt(std::string_view id, std::function<bool(EditorSession&)> prompt);
 
-    // A user's gesture for the command `id` (a shortcut, a menu item): the checks of execute, then
+    // Whether a user's gesture can run `id` now: the checks of execute, then the command's
+    // canInvoke, whose error comes back as "editor.command.disabled" with its message. Menus and
+    // buttons that invoke a command are enabled by this, and show its error as the reason.
+    [[nodiscard]] Expected<void> canInvoke(EditorSession& session, std::string_view id) const;
+
+    // A user's gesture for the command `id` (a shortcut, a menu item): the checks of canInvoke, then
     // its prompt when one is set and starts, which returns null; otherwise execute(id) without
     // arguments. Automation calls execute with arguments instead.
     Expected<serialization::Value> invoke(EditorSession& session, std::string_view id);

@@ -1124,9 +1124,9 @@ and 1 when it failed.
   Changes, every command the engine keymap binds, the toolbar's buttons (from `transformToolButtons`
   and `playToolbarControls`), the Content Drawer button and Reset Layout, run without arguments with
   an entity and a content item selected, during Play, and with nothing selected, never fail with
-  `invalid_args`, `unsaved_changes` or `no_path`, except that with nothing selected exactly
-  `knownMissingInput` does (Delete, Delete with Children, Duplicate, Rename, Snap to Floor; a
-  follow-up gives them a `canExecute`), and are otherwise refused only by a listed state code); the
+  `invalid_args`, `unsaved_changes` or `no_path`, are otherwise refused only by a listed state code,
+  and with nothing selected Delete, Delete with Children, Duplicate, Rename, Snap to Floor and the
+  Content Browser's Rename are refused as `editor.command.disabled`, by their `canInvoke`); the
   Content Browser's unsaved-changes question on an untitled level (Save disabled, Don't Save
   opening the level); the Place
   menu adding each shape in front of the camera as one undo entry, and disabled while playing; the

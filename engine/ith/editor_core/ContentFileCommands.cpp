@@ -464,6 +464,21 @@ Expected<std::optional<ContentItem>> treeFolderTarget(std::string_view command, 
     return std::optional<ContentItem>(*folder);
 }
 
+// Rename's canInvoke: F2 and the menu need an item, the content selection's primary (as targetItem
+// finds it without "item"), unless the folder tree has the focus, where renameItem acts on the
+// current folder and reports its refusals. Without an asset database renameItem reports that too.
+Expected<void> itemToRename(EditorSession& session) {
+    const ContentBrowserModel& model = session.content();
+    if (model.assets() == nullptr || model.treeFocus()) {
+        return {};
+    }
+    const ContentKey* primary = model.primary();
+    if (primary == nullptr || model.find(*primary) == nullptr) {
+        return makeError("editor.content.nothing_selected", "Select an item first");
+    }
+    return {};
+}
+
 Expected<Value> renameItem(EditorSession& session, const Value& args) {
     constexpr std::string_view kCommand = "ith.content.rename";
     Expected<ContentBrowserModel*> model = fileBrowserOf(session);
@@ -1013,8 +1028,13 @@ namespace detail {
 void registerContentFileCommands(CommandRegistry& registry) {
     detail::addContentAction(registry, "ith.content.new_folder", "New Folder", "Create a folder and name it",
                              &newFolder);
-    detail::addContentAction(registry, "ith.content.rename", "Rename", "Rename a folder or an asset; its id stays",
-                             &renameItem);
+    registry.add({.id = "ith.content.rename",
+                  .displayName = "Rename",
+                  .tooltip = "Rename a folder or an asset; its id stays",
+                  .category = "Content",
+                  .kind = CommandKind::Action,
+                  .canInvoke = &itemToRename,
+                  .execute = &renameItem});
     detail::addContentAction(registry, "ith.content.move", "Move", "Move folders and assets into a folder; ids stay",
                              &moveItems);
     detail::addContentAction(registry, "ith.content.duplicate", "Duplicate", "Copy the selected assets, with new ids",
